@@ -54,7 +54,9 @@ declare global {
    * AppGlobalStorage extension properties type from entity-extensions.json
    * Automatically accessible via ctx.globalStorage.extensionProperties
    */
-  type AppGlobalStorageExtensionProperties = Record<string, never>;
+  type AppGlobalStorageExtensionProperties = {
+      statsCache?: string;
+    };
 }
 
 // This is needed to make the file a module

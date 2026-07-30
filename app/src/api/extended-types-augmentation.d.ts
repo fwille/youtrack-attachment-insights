@@ -16,7 +16,7 @@
  * @see https://www.jetbrains.com/help/youtrack/devportal/apps-extension-properties.html
  */
 
-import type { ExtendedIssue } from './extended-entities.js';
+import type { ExtendedIssue, AppGlobalStorageExtensionProperties } from './extended-entities.js';
 
 // Import the augmentation to ensure it's loaded
 import './extended-entities.js';
@@ -30,9 +30,13 @@ declare global {
     interface ExtendedEntities {
         /** Available when scope is 'issue' - automatically uses ExtendedIssue if available */
   issue?: ExtendedIssue;
+        /** Global storage extension properties - automatically uses AppGlobalStorageExtensionProperties if available */
+  globalStorage?: {
+    extensionProperties: AppGlobalStorageExtensionProperties;
+  };
     }
   }
 }
 
 // Re-export extended entities for convenience
-export type { ExtendedIssue } from './extended-entities.js';
+export type { ExtendedIssue, AppGlobalStorageExtensionProperties } from './extended-entities.js';

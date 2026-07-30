@@ -2,6 +2,8 @@ import { ExtractRPCFromHandler } from "../backend/types/utility";
 import * as globalAttachmentsSummaryGETHandler from "../backend/router/global/attachments-summary/GET";
 import * as globalDemoGETHandler from "../backend/router/global/demo/GET";
 import * as globalEchoPOSTHandler from "../backend/router/global/echo/POST";
+import * as globalRefreshCachePOSTHandler from "../backend/router/global/refresh-cache/POST";
+import * as globalStatsCacheGETHandler from "../backend/router/global/stats-cache/GET";
 import * as issueDetailsGETHandler from "../backend/router/issue/details/GET";
 import * as projectDemoGETHandler from "../backend/router/project/demo/GET";
 
@@ -15,6 +17,12 @@ export type ApiRouter = {
         };
         echo: {
             POST: ExtractRPCFromHandler<globalEchoPOSTHandler.Handle>;
+        };
+        'refresh-cache': {
+            POST: ExtractRPCFromHandler<globalRefreshCachePOSTHandler.Handle>;
+        };
+        'stats-cache': {
+            GET: ExtractRPCFromHandler<globalStatsCacheGETHandler.Handle>;
         };
     };
     issue: {

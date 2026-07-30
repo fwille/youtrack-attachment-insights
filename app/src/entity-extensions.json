@@ -8,6 +8,15 @@
           "description": "Custom note for demo purposes"
         }
       }
+    },
+    {
+      "entityType": "AppGlobalStorage",
+      "properties": {
+        "statsCache": {
+          "type": "string",
+          "description": "JSON blob: precomputed instance-wide attachment stats (aggregates + bounded top-N slices). Written by the scheduled workflow and the manual refresh endpoint."
+        }
+      }
     }
   ]
 }

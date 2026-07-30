@@ -68,7 +68,7 @@ broken down by file type/category, and lets you search across attachments.
   personal/internal tool — manual/CLI deploy is the path.
 - **Workflow script execution budget**: JetBrains docs don't publish hard
   numbers. Treat as **empirical** — validate against your actual
-  self-hosted instance during prototyping (§15 step 5) rather than assuming
+  self-hosted instance during prototyping (§16 step 5) rather than assuming
   numbers from docs. A defensive pattern (e.g. round-robin scheduling across
   projects rather than scanning everything on every run) is likely
   warranted regardless of the exact limit.
@@ -127,7 +127,7 @@ roughly in order of cost:
   instance to confirm practical payload size limits before locking in the
   schema (see §4).
 - **Workflow script execution budget**: no hard numbers in docs; validate
-  empirically once prototyping against the real instance (§15 step 5).
+  empirically once prototyping against the real instance (§16 step 5).
 
 ## 8. Visual direction (v1)
 
@@ -210,7 +210,7 @@ here rather than hand-rolling Vue tooling from scratch:
   entries from `youtrackBackendBundles([...])`, and re-uploaded. Kept
   `src/backend/requirements.ts` (generic empty placeholder, no rules of
   its own) and the empty `src/backend/workflows/` directory — that's where
-  the real background cache/duplicate-detection job (§15 step 7) will go.
+  the real background cache/duplicate-detection job (§15) went.
 
 **Environment gotchas hit and fixed** (for future reference — these will
 resurface on a fresh machine if skipped):
@@ -401,7 +401,76 @@ searchable table either stays live in cached-mode-with-a-custom-query
 (scoped, bounded results) or the per-project-scan re-runs on demand rather
 than being fully pre-cached — exact split to be decided when building §15.
 
-## 15. Next steps
+## 15. Cached mode (done)
+
+Built the scheduled workflow + manual refresh + frontend integration, using
+the bounded-slice schema locked in at §14.
+
+**Platform discovery: workflow rules can write to `ctx.globalStorage`,
+undocumented.** `globalStorage` doesn't appear anywhere in
+`@jetbrains/youtrack-workflow-types` — only in our own generator's
+HTTP-handler-specific `Ctx` type. Reasoned through an alternative (workflow
+rule makes an outbound HTTP call to our own already-working `refresh-cache`
+endpoint via the `http` module's `Connection`/`bearerAuth`) but that would
+mean shipping a live permanent token inside the deployed app bundle —
+rejected as a real credential-exposure risk, not just inelegant. Tested the
+direct route empirically instead: a throwaway scheduled rule tried
+`(ctx as any).globalStorage.extensionProperties.statsCache = ...` and it
+**worked** — confirmed by reading the value back via the existing `GET
+stats-cache` endpoint a minute later. Same pattern as the `AppGlobalStorage`
+entityType finding in §14: the real capability exceeds what the type
+package documents. Cast through `any` with a comment explaining why, since
+there's no typed alternative.
+
+**`Issue.onSchedule` fires per matching issue, not once globally** — a
+real gotcha worth flagging for future workflow-rule work. `search`
+determines which issues the *rule* fires for, and `action` runs once per
+match on every cron tick (confirmed via the JetBrains docs' own example:
+"Log IDs of major issues every 5 seconds" logs once per matching issue).
+There's no "just run this once on a schedule" primitive. Used `search: ''`
+(matches all issues) as a generic tick source, with the `action` doing a
+cheap staleness check first (reads the cache's `computedAt`, no-ops if
+under 55 minutes old) so the expensive full scan only actually runs once
+per effective interval regardless of how many issues exist. In a large
+instance this means the *cheap* no-op path runs once per issue per tick —
+untested at scale locally (only 1 issue in Demo project), flagged as the
+still-open part of the workflow-execution-budget question.
+
+**Verified empirically** (temporarily set cron to every minute and the
+staleness threshold to 0, to force real execution without waiting an
+hour): the scheduled rule successfully ran the *full* compute-and-cache
+logic (not just a trivial probe) and produced a fresh `computedAt`,
+confirming the scheduled path works end-to-end before reverting both back
+to their real values (hourly cron, 55-minute throttle).
+
+**Built**:
+- `entity-extensions.json`: `AppGlobalStorage.statsCache` (JSON string).
+- `global/refresh-cache` (POST): full scan (same `search`/categorize logic
+  as `attachments-summary`, duplicated per the §12 bundler constraint) →
+  computes aggregates + top-50-heaviest + top-50-stalest (by
+  `size × staleness`) → writes to `statsCache` → returns the result. Doubles
+  as the manual "Refresh now" trigger.
+- `global/stats-cache` (GET): reads and returns the cached blob; returns a
+  zeroed placeholder (`computedAt: 0`) if nothing's been cached yet, so the
+  frontend can distinguish "no cache" from "empty instance."
+- `src/backend/workflows/refresh-attachment-cache.ts`: the scheduled rule
+  described above.
+- **Frontend**: `Live`/`Cached` toggle (only shown once a cache exists),
+  auto-selects `cached` when `projectId` is unset ("all projects") and the
+  cache's `issueCount` exceeds 5,000 (the threshold from §3); a specific
+  project filter always forces `live` (cache is instance-wide only, per
+  §14's schema decision). Cache banner shows staleness ("updated Xm ago")
+  and a manual refresh button. Table/chart components made source-agnostic
+  (`DisplayData` shape) so they render identically whether fed live-scan
+  results or the cached bounded-slice union — cached mode's uploader
+  breakdown and table are honestly captioned as "top tracked attachments,
+  not the full corpus."
+- Refactored `app.tsx` into smaller components (`Header`, `CacheBanner`,
+  `StatRow`, `StorageChart`, `AttachmentsTable`) partway through — not
+  optional polish, ESLint's cyclomatic-complexity rule (max 15) failed the
+  build on the single-component version at a complexity of 30.
+
+## 16. Next steps
 
 1. ~~Complete first-run setup~~ **Done**.
 2. ~~Create a test project~~ **Done** — "Demo project."
@@ -409,12 +478,14 @@ than being fully pre-cached — exact split to be decided when building §15.
    visible in the central sidebar (§11).
 4. ~~Prototype the REST/data scan (live mode), raw breakdown~~ **Done** (§12).
 5. ~~Check extension-property payload limits~~ **Done** (§14) — 4 MiB hard
-   cap found; workflow script budget deferred to step 7 below.
+   cap found.
 6. ~~Build out live-mode UI~~ **Done** (§13).
-7. Add cached mode: workflow script (scheduled scan + aggregate, using the
-   bounded-slice schema from §14) + threshold auto-detect + manual mode
-   picker. This is where the workflow execution budget question gets
-   answered empirically, against real scheduled runs.
+7. ~~Add cached mode~~ **Done** (§15) — workflow script, manual refresh,
+   threshold auto-detect, mode picker all working. Workflow execution
+   budget at real scale (thousands of issues) still unverified — only
+   tested against a 1-issue local instance.
 8. Growth-history snapshots (90-day rolling, §5), then duplicate detection
-   (cached-mode-only, content-hash based, §6/§12), then bulk delete
-   (dry-run + confirm, §5).
+   (cached-mode-only, content-hash based, §6/§12 — the workflow rule can
+   now reach `ctx.globalStorage` directly, and `IssueAttachment.content` is
+   available server-side per §12, so hashing has no remaining known
+   blocker), then bulk delete (dry-run + confirm, §5).

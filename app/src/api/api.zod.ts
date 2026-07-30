@@ -66,6 +66,16 @@ export const projectDemoResSchema = z.object({
   }),
 });
 
+export const statsCacheSchema = z.object({
+  computedAt: z.number(),
+  totalSize: z.number(),
+  totalCount: z.number(),
+  issueCount: z.number(),
+  categories: z.array(categoryTotalSchema),
+  topHeaviest: z.array(attachmentRowSchema),
+  topStalest: z.array(attachmentRowSchema),
+});
+
 export const attachmentsSummaryResSchema = z.object({
   totalSize: z.number(),
   totalCount: z.number(),
