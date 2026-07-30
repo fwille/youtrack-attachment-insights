@@ -1,0 +1,21 @@
+{
+  "name": "attachment-insights",
+  "title": "Attachment Insights",
+  "description": "See attachment storage usage by type and search across attachments",
+  "$schema": "https://json.schemastore.org/youtrack-app.json",
+  "vendor": {
+    "name": "Fiona Wille",
+    "url": "https://example.com"
+  },
+  "icon": "icon.svg",
+  "widgets": [
+    {
+      "key": "attachment-insights",
+      "name": "Attachment Insights",
+      "indexPath": "attachment-insights/index.html",
+      "extensionPoint": "MAIN_MENU_ITEM",
+      "iconPath": "attachment-insights/widget-icon.svg",
+      "description": "Storage usage and search for issue attachments"
+    }
+  ]
+}

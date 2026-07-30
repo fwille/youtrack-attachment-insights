@@ -1,0 +1,20 @@
+services:
+  youtrack:
+    image: jetbrains/youtrack:2026.2.17765
+    container_name: attachment-insights-youtrack
+    restart: unless-stopped
+    ports:
+      - "8090:8080"
+    volumes:
+      - youtrack-data:/opt/youtrack/data
+      - youtrack-conf:/opt/youtrack/conf
+      - youtrack-logs:/opt/youtrack/logs
+      - youtrack-backups:/opt/youtrack/backups
+    environment:
+      - youtrack.baseUrl=http://localhost:8090
+
+volumes:
+  youtrack-data:
+  youtrack-conf:
+  youtrack-logs:
+  youtrack-backups:

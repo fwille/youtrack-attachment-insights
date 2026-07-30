@@ -1,0 +1,420 @@
+# YouTrack Attachment Insights — Design Doc
+
+Status: **draft / grilling in progress**
+Last updated: 2026-07-30
+
+## 1. Goal
+
+A YouTrack App that shows how much storage is consumed by issue attachments,
+broken down by file type/category, and lets you search across attachments.
+
+## 2. Platform facts (from YouTrack REST API / Apps docs)
+
+- Attachment fields available: `name`, `size` (bytes), `mimeType`,
+  `extension`, `author`, `created`/`updated`, `url`, `metaData` (image
+  dimensions). All read-only except on upload.
+- **No bulk/instance-wide attachment endpoint.** Must iterate:
+  `GET /api/issues?query=...&fields=id,attachments(size,mimeType,name,extension)`
+  with `$top`/`$skip` paging (default page size ~42, tunable via instance
+  "max issues to export" setting).
+- Articles (Knowledge Base) have their own separate endpoint
+  (`/api/articles/{id}/attachments`) — **out of scope for v1** (see §3).
+- YouTrack Apps are widget packages (manifest + JS/TS) embedded at
+  extension points (e.g. `PROJECT_TAB`, `ADMINISTRATION_MENU_ITEM`).
+  Widgets run client-side inside the YouTrack UI using an app-provided
+  authenticated fetch helper (`host.fetchYouTrack(...)`) — no manual token
+  handling needed, works the same on cloud or self-hosted.
+- Apps can also ship **workflow scripts** that run server-side inside
+  YouTrack (own scripting API, not REST) — used here for scheduled
+  background computation.
+
+## 3. Decisions made so far
+
+| Topic | Decision |
+|---|---|
+| App shape | YouTrack App (embedded widget), not standalone web app or CLI |
+| Extension point | ~~Project settings tab (`PROJECT_SETTINGS`)~~ **Superseded, see §12**: `MAIN_MENU_ITEM` — central left-sidebar entry, instance-wide, with an in-app project filter (defaults to all projects) rather than being scoped by extension point. |
+| Scope | **Issue attachments only.** KB article attachments explicitly out of scope for v1 — revisit later since articles aren't project-scoped. |
+| YouTrack hosting | Self-hosted instance |
+| Data freshness | Dual-mode, auto-detected: small projects scan live on load; large projects (default threshold ~5,000 issues, configurable) use a scheduled workflow script that pre-computes and caches stats. User can pick mode manually too. |
+| Feature set (v1) | Storage-by-type charts (bar/doughnut), searchable/filterable attachment table, growth-over-time charts (7d/30d/90d), bulk delete, PNG/PDF export |
+| Categorization | Default ~8 categories: images, documents, archives, video, audio, spreadsheets, code, other — mapped from extension + MIME type. Full extension table TBD (§5 open item). |
+| Tech stack | ~~Vue 3 + TypeScript + Vite~~ **Superseded, see §9**: React 18 + Ring UI + Vite, via the official `@jetbrains/create-youtrack-app` generator (Enhanced DX/TypeScript mode) |
+| Project location | `~/projects/youtrack-attachment-insights` (WSL Ubuntu), git initialized |
+
+## 4. Platform facts, round 2 (storage / deployment / permissions)
+
+- **App storage options** (no documented size/quota limits found, needs
+  live-testing to confirm practical ceilings):
+  - `host.storage` — browser-local, per-user, shared across widgets in the
+    app. Not suitable for our cache (needs to be shared across users).
+  - **Extension properties** — server-side, attached to an entity
+    (issue/article/project/user/etc). Could attach cache data to the
+    **project** entity — natural fit for our per-project cache.
+  - **App global storage** — server-side, app-level (not tied to an
+    entity). Alternative/complement to extension properties for
+    instance-wide settings (e.g. cache threshold config).
+  - → Leaning: project stats cache via extension properties on the
+    project entity; app-level settings (threshold, mode) via app global
+    storage. To be confirmed once we're in the SDK and can check practical
+    payload size limits.
+- **Scaffolding**: official generator exists —
+  `npm create @jetbrains/youtrack-app@latest`. Use this instead of hand-rolling
+  the manifest/build setup.
+- **Deployment**: manual ZIP upload (needs Update Project or Low-level Admin
+  Write permission) or CLI deploy using a permanent token for an account
+  with Update Project permission. No JetBrains Marketplace install for us
+  since that requires the instance to reach the internet and this is a
+  personal/internal tool — manual/CLI deploy is the path.
+- **Workflow script execution budget**: JetBrains docs don't publish hard
+  numbers. Treat as **empirical** — validate against your actual
+  self-hosted instance during prototyping (§15 step 5) rather than assuming
+  numbers from docs. A defensive pattern (e.g. round-robin scheduling across
+  projects rather than scanning everything on every run) is likely
+  warranted regardless of the exact limit.
+
+## 5. Decisions, round 3 (search / delete / history)
+
+| Topic | Decision |
+|---|---|
+| Search/filter fields | Filename (substring/fuzzy), file type/category, uploader, date range, size range, and which issue it's attached to. Filter index needs to carry all of these per attachment row. |
+| Bulk delete | **Kept in v1**, with dry-run preview (shows exactly what will be deleted) + explicit confirmation step before committing. |
+| Growth history retention | 90 days rolling, daily snapshots, oldest auto-pruned past 90 days. 7d/30d/90d toggle in UI. |
+
+## 6. Differentiating features (v1)
+
+Beyond the baseline dashboard/search/delete feature set, three additions,
+roughly in order of cost:
+
+- **Per-uploader attribution view** — "who's driving storage growth,"
+  grouped by attachment `author`. Cheap: the field is already fetched with
+  every attachment, this is just a groupby/aggregation on data we already
+  have. Works in both live and cached mode.
+
+- **Staleness-ranked cleanup list** — a dedicated view ranking attachments
+  by `size × time-since-issue-last-activity` (using issue `updated`
+  timestamp, already fetched alongside attachments) instead of a flat
+  table. Gives the planned bulk-delete feature an actual starting point
+  ("review these first") rather than requiring manual sort/hunt. Cheap:
+  computed client-side from existing data, no new API calls. Works in both
+  modes.
+
+- **Duplicate detection (content hash)** — find identical files re-uploaded
+  across different issues. **Cost problem**: the REST API does not expose
+  a content hash for attachments, so detecting true duplicates means
+  downloading attachment bytes to hash them (e.g. SHA-256). Not viable in
+  live mode (would mean downloading every attachment's content on every
+  dashboard load, from the browser). Decisions:
+  - **Cached-mode-only feature**: hashing happens inside the background
+    workflow script (server-side, already the place where the expensive
+    scan happens), not in the browser widget.
+  - **Two-phase to bound cost**: first pass groups attachments by cheap
+    signal (`size` + `name`, or `size` + `mimeType`) as duplicate
+    *candidates*; only candidate-group files get downloaded and hashed to
+    confirm true duplicates. Avoids hashing the entire attachment corpus.
+  - Needs validation during prototyping: whether YouTrack's workflow
+    script API can fetch attachment content server-side directly, or
+    whether it has to go through the same REST download URL (affects
+    feasibility/cost inside the script execution budget — see §7 below).
+  - Not available in live mode at all — UI needs to communicate that
+    clearly (e.g. duplicate tab disabled/greyed out with an explanation
+    when in live mode).
+
+## 7. Still open (lower priority — resolve during implementation, not blocking scaffolding)
+
+- **Cache storage mechanism**: extension properties (project entity) vs app
+  global storage — needs live-testing against the actual self-hosted
+  instance to confirm practical payload size limits before locking in the
+  schema (see §4).
+- **Workflow script execution budget**: no hard numbers in docs; validate
+  empirically once prototyping against the real instance (§15 step 5).
+
+## 8. Visual direction (v1)
+
+Starting point was a moodboard the user shared: dark, near-black cards,
+generous rounded corners, gradient-filled donut/area charts, vibrant
+multi-hue accents, sparkline-style small multiples. Mocked up a translation
+of that direction and got sign-off on it:
+[mockup](https://claude.ai/code/artifact/abc134ea-e11f-4f21-8f64-31ea5f5f9474)
+(toggleable dark/light).
+
+**Kept from the moodboard**: dark-first near-black surface, rounded cards,
+hairline borders, a hero stat tile with a ring accent + sparkline trend.
+
+**Deliberately changed, and why**:
+- **Gradient/glow fills → flat validated colors.** Decorative gradients
+  don't read as data-accurate at a glance. Uses a colorblind-safe 8-hue
+  categorical palette, one hue per attachment category (images, documents,
+  archives, video, audio, spreadsheets, code, other), validated for
+  contrast in both light and dark.
+- **Wall of donuts → one ring + a horizontal bar chart.** Multiple donuts
+  are hard to compare against each other — exactly the wrong shape for
+  "storage split by type." Bars sort/compare cleanly; the ring is reserved
+  for exactly one stat tile ("largest category"), not repeated per metric.
+- **Filenames/IDs render in monospace** (nod to the filesystem/YouTrack
+  subject, keeps size columns aligned); everything else uses the system UI
+  font stack rather than a custom webfont, so the widget feels native
+  sitting inside YouTrack's own iframe/chrome rather than like a foreign
+  popup.
+
+**Token system** (see mockup source for full values): light surface
+`#fcfcfb` / dark `#1a1a19`, page plane `#f9f9f7` / `#0d0d0d`, brand accent =
+categorical slot 1 blue (`#2a78d6` light / `#3987e5` dark) doubling as the
+sequential hue for the growth chart. Full categorical/status palette
+matches the dataviz reference palette. Theme resolves from
+`prefers-color-scheme` by default with an explicit in-widget toggle
+override (no YouTrack Host API theme signal exists to piggyback on — see
+§4).
+
+Layout concept: stat row (hero total + 2 compact tiles) → two-column charts
+row (category bar chart | growth area chart with 7/30/90d filter pills) →
+searchable/filterable attachments table, previewing the staleness badge and
+per-uploader avatar features from §6.
+
+## 9. Scaffolding (done)
+
+Ran the official generator, `@jetbrains/create-youtrack-app`, which turned
+out to use a different stack than originally planned in §3 — corrected
+here rather than hand-rolling Vue tooling from scratch:
+
+- **Stack is React 18 + Ring UI (JetBrains' own design system) + Vite**,
+  not Vue. Chosen over hand-rolling Vue tooling: officially supported,
+  Apache-2.0 licensed, and the generator's "Enhanced DX" TypeScript mode
+  also wires up typed backend HTTP handlers (file-based routing under
+  `src/backend/router/`), Zod request/response validation, a type-safe
+  generated API client, and sample workflow-script patterns — all
+  directly useful for the cached/workflow-script mode planned in §3/§15.
+- **Extension point is `PROJECT_SETTINGS`**, not `PROJECT_TAB` as
+  originally assumed from a web search result — the generator's own valid
+  extension-point list doesn't include `PROJECT_TAB` at all. Corrected in
+  §3.
+- App lives at `app/` (sibling to this doc). Generated via the CLI's
+  non-interactive args path (`init enhanced-dx --appName ... --cwd .`),
+  then a second `widget --key attachment-insights --extension-point
+  PROJECT_SETTINGS ...` call added our real widget; the generator's
+  default demo widget (`enhanced-dx`, `MAIN_MENU_ITEM`) was deleted
+  (directory + manifest entry) since we only want the one widget.
+- Generator's example backend files: the `src/backend/router/*/demo`
+  HTTP-handler samples were left in place as harmless reference (never
+  invoked unless called). **The workflow/ai-tools/sla samples were not
+  harmless** — `vite.config.backend.ts`'s `youtrackBackendBundles([...])`
+  auto-bundles *everything* under `src/backend/workflows/`, `ai-tools/`,
+  and `sla/` into live, deployed workflow rules on upload. The sample
+  `issue-state.ts` defines an `Issue.stateMachine` rule requiring a
+  `State` field with `Open`/`In Progress`/`Resolved` values — this is what
+  forced adding those states to the Demo project after the first upload
+  (found via live testing, not anticipated). **Fix**: deleted all four
+  workflow samples (`issue-state.ts`, `apply-template.ts`,
+  `notify-on-change.ts`, `weekly-digest.ts`), deleted `ai-tools/` and
+  `sla/` entirely (unrelated to this app), removed their now-dangling
+  entries from `youtrackBackendBundles([...])`, and re-uploaded. Kept
+  `src/backend/requirements.ts` (generic empty placeholder, no rules of
+  its own) and the empty `src/backend/workflows/` directory — that's where
+  the real background cache/duplicate-detection job (§15 step 7) will go.
+
+**Environment gotchas hit and fixed** (for future reference — these will
+resurface on a fresh machine if skipped):
+- **Node v21 (non-LTS) broke the build** with an ESM/CJS interop error
+  loading `@jetbrains/youtrack-apps-tools`'s backend Vite plugin bundle
+  (`SyntaxError: Named export 'youtrackApiGenerator' not found`, from
+  Node's `cjs-module-lexer` failing to detect named exports in that
+  package's dist output). Several transitive deps also explicitly declare
+  `engines: "18 || 20 || >=22"` — Node 21 pointedly excluded. **Fix**:
+  installed Node 20 LTS via `nvm` and added `app/.nvmrc` (`20`) so this
+  doesn't recur silently.
+- **`@jetbrains/youtrack-apps-tools@^0.1.0` resolves to `0.1.3`**, which
+  both (a) has a peer-dependency conflict with the generator's own pinned
+  `@jetbrains/youtrack-workflow-types@~2026.1.0` (0.1.3 wants
+  `>=2026.2.0`), and (b) has the broken ESM build above — reproduced even
+  after bumping the workflow-types pin to satisfy the peer requirement, so
+  it's not just a peer-resolution artifact. **Fix**: pinned
+  `@jetbrains/youtrack-apps-tools` to the exact working version `0.1.1`
+  (compatible peer range `>=2026.1.0`, no ESM issue) in `app/package.json`.
+  Worth re-checking against a future `apps-tools` release — this looks
+  like an upstream packaging bug, not something we should have to pin
+  around long-term.
+- `npm install` reports 14 high-severity advisories (not investigated —
+  flagging for a deliberate look later rather than blind `npm audit fix
+  --force`, which could reintroduce the peer/ESM issues just fixed).
+
+Verified: `npm run lint:fix` clean, `npm run build` succeeds end-to-end
+(backend bundle, frontend bundle, manifest validation all pass).
+
+## 10. Local YouTrack instance (done)
+
+Docker Compose set up at `local-youtrack/docker-compose.yml`, sibling to
+`app/`:
+- Image `jetbrains/youtrack:2026.2.17765` (current at time of writing).
+- Named volumes (`youtrack-data`/`conf`/`logs`/`backups`) rather than host
+  bind mounts — sidesteps the container's non-root `13001:13001` user
+  needing matching host-directory permissions, which is fiddlier under
+  WSL.
+- **Host port 8090** (not the image's default-suggested 8080 — that port
+  is already used by an unrelated local project's container on this
+  machine). `youtrack.baseUrl` env var set to match:
+  `http://localhost:8090`.
+- Confirmed running and responding (`HTTP 200` from `curl
+  http://localhost:8090`).
+- `app/.env`'s `YOUTRACK_HOST` updated to `http://localhost:8090` to match
+  (`YOUTRACK_TOKEN` now a real local permanent token — see §12).
+
+## 11. Widget location: central sidebar, not project tab
+
+After first hands-on use, decided the `PROJECT_SETTINGS` tab (§3/§9)
+wasn't the right home: the whole point is a cross-project view ("storage
+taken by attachment... across projects"), and a per-project settings tab
+can't show that without navigating into each project separately.
+
+- **Switched extension point to `MAIN_MENU_ITEM`** — a central left-sidebar
+  entry, instance-wide rather than nested inside one project's settings.
+  Since no real feature UI existed yet (still the generator's demo stub),
+  this was a one-line `manifest.json` change (`extensionPoint`), not a
+  regeneration — the widget's frontend files don't depend on which
+  extension point they're mounted at.
+- **Decided against running both** a global sidebar widget and a
+  project-settings-tab widget (the generator supports multiple widgets
+  per app). Single dashboard with an in-app project filter (default: all
+  projects; can narrow to one) covers both the cross-project and
+  single-project use cases without maintaining two separate widget UIs.
+  Revisit only if a genuine need for a *project-embedded* view emerges
+  later — easy to add back, since it's just another `widget add` call.
+- Rebuilt and re-uploaded; app now appears in the central sidebar rather
+  than under any project's Settings.
+
+## 12. Live data-path prototype (done) — corrects §2's REST-only assumption
+
+Built the first real backend endpoint and wired the widget to it, scoped
+strictly to "prove the data path end-to-end," not final UI. Surfaced a
+platform fact that changes the plan for the better, plus a real bundler bug.
+
+**Backend can bypass the REST API entirely.** §2 assumed the only option
+was paginated `GET /api/issues?...` calls (no bulk endpoint, ~42/page).
+That's true for a *browser-side* widget calling REST directly, but backend
+HTTP handlers run server-side inside YouTrack itself and get direct access
+to `@jetbrains/youtrack-scripting-api/entities` and `/search` — the same
+API workflow scripts use:
+- `search(folder, query, user)` from the `search` module returns a `Set<Issue>`
+  matching a query, `folder: null` meaning instance-wide ("Everything"),
+  respecting the calling user's permissions. No `$top`/`$skip` paging
+  concerns — it's in-process entity access, not a REST round-trip.
+- `Issue.attachments` is a `Set<IssueAttachment>` directly on the entity;
+  `IssueAttachment`/`PersistentFile` expose `size`, `mimeType`, `extension`,
+  `name`, `author`, `created` directly — no separate REST call per issue.
+- **Resolves the §6 duplicate-detection open question**: `IssueAttachment`
+  also exposes `content` (`ArrayBuffer`/`Uint8Array`) and `base64Content`
+  directly — attachment bytes are available server-side with no REST
+  download round-trip at all. Hashing for duplicate detection can happen
+  in-process during the same scan.
+- Practical implication: the "live mode" scan doesn't need the widget to
+  hold or send a token — it calls our own backend endpoint, which does the
+  real work server-side. Project scoping is just a `project: <shortName>`
+  clause folded into the search query string (simpler and more debuggable
+  than trying to pass a `Project` entity as the search `folder` — the
+  published type declares `folder: WatchFolder | null`, and `Project`
+  doesn't extend `WatchFolder` despite the official JSDoc example passing
+  a project there; sidestepped rather than fighting the type).
+- Built `global/attachments-summary` (`src/backend/router/global/attachments-summary/GET.ts`):
+  optional `projectId` query param (short name; omitted = all projects),
+  returns total size/count, issue count, and a per-category breakdown.
+  Confirmed against Demo project's real data via direct curl to
+  `<host>/api/extensionEndpoints/attachment-insights/global/attachments-summary`
+  (the documented external-call URL pattern:
+  `<host>/api/extensionEndpoints/<app>/<scope-bundle>/<endpoint-path>`).
+
+**Real bundler bug found and worked around**: the backend router-bundling
+plugin (`youtrackRouter()`, assembles per-scope bundles like `dist/global.js`
+from all `src/backend/router/<scope>/**/*.ts` files) does not do a normal
+module bundle — inspecting the built output showed it carries forward
+top-level `function` declarations but **silently drops top-level `const`
+data** (lookup objects/arrays), even within the same file, causing a
+`ReferenceError` at runtime with no build-time warning. **Rule for all
+future backend router handler files**: any lookup table/data must be
+declared *inside* a function body, never at module scope. (First hit this
+trying to share `src/common/attachment-category.ts` across backend and
+frontend — the import itself wasn't the problem, module-scope `const` was;
+the shared file was deleted since the categorization logic now lives
+inlined in the endpoint and the frontend doesn't need its own copy, since
+it just renders whatever the backend already categorized.)
+
+Confirmed working end-to-end: widget in the central sidebar (§11) calls
+`api.global['attachments-summary'].GET({})` on mount and renders a raw
+table — real numbers back from local Demo project (2 attachments, 1 issue,
+~573 KB, both categorized as `images`).
+
+## 13. Live-mode dashboard (done)
+
+Built the real dashboard, replacing the raw-table prototype from §12, using
+the visual direction from §8 (dark/light tokens, categorical palette,
+horizontal bar chart over donuts, monospace filenames):
+
+- **Stat row**: total storage, issues-with-attachments count, largest
+  category. (No growth/delta sparkline yet — that needs history snapshots,
+  which only exist once cached mode ships, §15.)
+- **Storage bar chart**, toggleable **by type** or **by uploader** — the
+  uploader grouping is the per-uploader-attribution differentiator (§6),
+  computed client-side from the same attachment list the backend already
+  returns (no extra endpoint needed).
+- **Attachment table**: search (filename/issue/uploader), category filter
+  pills, sort by size / "cleanup candidates" (the staleness-ranking
+  differentiator, §6 — `size × days-since-issue-last-activity`, computed
+  client-side from `issueUpdated`) / newest. Stale badge past 90 days.
+- **Project filter** dropdown, populated via `host.fetchYouTrack('admin/projects?...')`
+  directly (simple enough not to need a dedicated backend endpoint).
+- One layout fix after first real-browser look: the mockup's `max-width:
+  1100px` (sized for a centered artifact card) was fighting the actual
+  available space — `MAIN_MENU_ITEM` gives a full page, not a card, so the
+  widget now fills it (`width: 100%` + padding, no max-width cap).
+
+## 14. Cache-limits probe (done) — locks in the §7 cache schema
+
+Tested the two open unknowns from §7 empirically rather than guessing from
+docs (which don't publish either number):
+
+- **Extension-property payload limit: found, hard number.** Wrote a scratch
+  endpoint that stored increasing string sizes in an `AppGlobalStorage`
+  extension property (`entityType: "AppGlobalStorage"` in
+  `entity-extensions.json` — not in the generator CLI's own validated
+  target list or the `apps.d.ts` type union, but works and is exactly what
+  the generated `ctx.globalStorage.extensionProperties` type is built
+  from). Result: **1,000 KB write succeeded; 5,000 KB failed** with
+  `ByteIterable length is greater than max allowed size of 4194304 bytes` —
+  a clean, precise **4 MiB (4,194,304 byte) hard cap per property**. A
+  failed write does *not* clobber the previously stored value (confirmed:
+  read-back after the failed 5000 KB write still returned the last
+  successful 1000 KB value) — safe to attempt a write speculatively.
+  Scratch endpoints and test property removed after the finding.
+- **Workflow script execution budget: still unverified.** No cheap way to
+  test this without an actual scheduled rule running against a real
+  cron trigger over time — deferred to when the real background job is
+  built (§15), where it'll surface naturally rather than needing a
+  separate synthetic test.
+
+**Cache schema decision, informed by the 4 MiB finding**: aggregates and
+history are cheap and safe to store directly (category totals: 8 small
+numbers; 90 days of daily snapshots at that size: tens of KB, nowhere near
+the cap). The **full per-attachment row list is the risk** — thousands of
+attachments as JSON rows (name, issue, uploader, size, timestamps) could
+plausibly exceed 4 MiB on a large instance. Decision: cached mode stores
+aggregates + growth history + **curated bounded slices** (e.g. top-N
+heaviest, oldest, stalest), not the complete attachment list. The full
+searchable table either stays live in cached-mode-with-a-custom-query
+(scoped, bounded results) or the per-project-scan re-runs on demand rather
+than being fully pre-cached — exact split to be decided when building §15.
+
+## 15. Next steps
+
+1. ~~Complete first-run setup~~ **Done**.
+2. ~~Create a test project~~ **Done** — "Demo project."
+3. ~~Deploy scaffold widget, confirm it's reachable~~ **Done** — confirmed
+   visible in the central sidebar (§11).
+4. ~~Prototype the REST/data scan (live mode), raw breakdown~~ **Done** (§12).
+5. ~~Check extension-property payload limits~~ **Done** (§14) — 4 MiB hard
+   cap found; workflow script budget deferred to step 7 below.
+6. ~~Build out live-mode UI~~ **Done** (§13).
+7. Add cached mode: workflow script (scheduled scan + aggregate, using the
+   bounded-slice schema from §14) + threshold auto-detect + manual mode
+   picker. This is where the workflow execution budget question gets
+   answered empirically, against real scheduled runs.
+8. Growth-history snapshots (90-day rolling, §5), then duplicate detection
+   (cached-mode-only, content-hash based, §6/§12), then bulk delete
+   (dry-run + confirm, §5).
