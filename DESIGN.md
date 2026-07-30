@@ -68,7 +68,7 @@ broken down by file type/category, and lets you search across attachments.
   personal/internal tool — manual/CLI deploy is the path.
 - **Workflow script execution budget**: JetBrains docs don't publish hard
   numbers. Treat as **empirical** — validate against your actual
-  self-hosted instance during prototyping (§16 step 5) rather than assuming
+  self-hosted instance during prototyping (§17 step 5) rather than assuming
   numbers from docs. A defensive pattern (e.g. round-robin scheduling across
   projects rather than scanning everything on every run) is likely
   warranted regardless of the exact limit.
@@ -127,7 +127,7 @@ roughly in order of cost:
   instance to confirm practical payload size limits before locking in the
   schema (see §4).
 - **Workflow script execution budget**: no hard numbers in docs; validate
-  empirically once prototyping against the real instance (§16 step 5).
+  empirically once prototyping against the real instance (§17 step 5).
 
 ## 8. Visual direction (v1)
 
@@ -508,7 +508,36 @@ correctly) while the third, differently-sized attachment was correctly
 left out. Response bounded to the top 20 groups by `wastedBytes`. Left the
 test duplicate attachment on Demo project as a visible example in the UI.
 
-## 16. Next steps
+## 16. Real bug found by actual use: `projectId` is a magic field name
+
+User-reported: switching the project filter dropdown to "Demo project" in
+the browser showed "Error: Unknown error." Every prior test of the project
+filter went through direct curl against the backend endpoint, or the
+"All projects" default — the frontend API client's project-filtered path
+had never actually been exercised end-to-end before a real person clicked
+the dropdown.
+
+Root cause, found by reading `@jetbrains/youtrack-apps-tools/dx/api`'s
+`routeApiCall` source directly: the generated client treats a request
+object containing a **`projectId`** key as a signal to rewrite the call
+onto a project-scoped URL (`admin/projects/{id}/extensionEndpoints/...`),
+*regardless of the handler's actual declared scope*. This is correct and
+intentional for genuinely `"project"`-scoped handlers (matches the
+documented URL pattern from §3) — but `global/attachments-summary` is
+`"global"`-scoped, so the client silently rewrote every project-filtered
+request onto the wrong URL. Same reserved-name trap exists for `issueId`.
+The resulting failure wasn't a proper `Error` instance, which is why the
+UI's generic catch-all fallback ("Unknown error") fired instead of
+anything more specific.
+
+**Fix**: renamed the field from `projectId` to `project` in
+`AttachmentsSummaryReq`, `ctx.request.getParameter(...)`, and the
+frontend's call site. Verified via curl with the new parameter name.
+**Lesson for any future endpoint**: never name a request field `projectId`
+or `issueId` unless the handler is genuinely scoped to that entity — the
+API client's magic routing isn't optional or configurable per-call.
+
+## 17. Next steps
 
 1. ~~Complete first-run setup~~ **Done**.
 2. ~~Create a test project~~ **Done** — "Demo project."

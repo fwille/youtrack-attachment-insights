@@ -595,7 +595,7 @@ const AppComponent: React.FunctionComponent = () => {
     }
     setLoading(true);
     setError(null);
-    api.global['attachments-summary'].GET(projectId ? {projectId} : {})
+    api.global['attachments-summary'].GET(projectId ? {project: projectId} : {})
       .then(setData)
       .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Unknown error'))
       .finally(() => setLoading(false));

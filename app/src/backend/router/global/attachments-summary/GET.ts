@@ -68,8 +68,17 @@ function categorize(extension: string | undefined, mimeType: string | undefined)
  * @zod-to-schema
  */
 export type AttachmentsSummaryReq = {
-  /** Project short name (e.g. "DEMO") to scope the scan to. Omit to scan all projects. */
-  projectId?: string;
+  /**
+   * Project short name (e.g. "DEMO") to scope the scan to. Omit to scan all
+   * projects. Deliberately NOT named `projectId` — the generated API client
+   * (routeApiCall in @jetbrains/youtrack-apps-tools/dx/api) treats a
+   * `projectId` key as a magic field that rewrites the request onto the
+   * `admin/projects/{id}/extensionEndpoints/...` PROJECT-scoped URL
+   * regardless of the handler's actual declared scope. This handler is
+   * "global"-scoped, so that rewrite pointed at the wrong URL and broke
+   * every request that included a project filter.
+   */
+  project?: string;
 };
 
 /**
@@ -108,8 +117,8 @@ export type AttachmentsSummaryRes = {
 };
 
 export default function handle(ctx: CtxGet<AttachmentsSummaryRes, AttachmentsSummaryReq, "global">): void {
-  const projectId = ctx.request.getParameter('projectId');
-  const query = projectId ? `project: ${projectId}` : '';
+  const project = ctx.request.getParameter('project');
+  const query = project ? `project: ${project}` : '';
 
   const issues = search(null, query, ctx.currentUser);
 

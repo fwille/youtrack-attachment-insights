@@ -13,9 +13,7 @@ export const attachmentRowSchema = z.object({
   created: z.number(),
 });
 
-export const attachmentsSummaryReqSchema = z.object({
-  projectId: z.string().optional(),
-});
+export const attachmentsSummaryReqSchema = z.object({});
 
 export const categoryTotalSchema = z.object({
   category: z.string(),
