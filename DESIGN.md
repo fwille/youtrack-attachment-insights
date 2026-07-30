@@ -527,8 +527,10 @@ test duplicate attachment on Demo project as a visible example in the UI.
 9. ~~Duplicate detection~~ **Done** (§15) — content comparison (not a real
    hash — see §15 for why), two-phase cost bound, verified against a real
    uploaded duplicate.
-10. Bulk delete (dry-run + confirm, §5) — the last planned v1 feature.
-    Needs: a way to select attachments across the table/duplicates panel,
-    a preview step showing exactly what will be deleted, then the actual
-    delete call. Real destructive-action UX — needs care, not just a
-    button.
+10. **Deliberately held off**: bulk delete (dry-run + confirm, §5). The one
+    planned v1 feature not built — every other feature so far is
+    read-only; this is the first genuinely destructive one (removes real
+    attachments from real issues), so paused here rather than building it
+    into the same momentum as everything else. Still needs: a way to
+    select attachments across the table/duplicates panel, a preview step
+    showing exactly what will be deleted, then the actual delete call.
