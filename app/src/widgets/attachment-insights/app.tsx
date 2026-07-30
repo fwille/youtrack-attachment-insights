@@ -9,6 +9,7 @@ type SummaryData = Awaited<ReturnType<typeof api.global['attachments-summary']['
 type StatsCacheData = Awaited<ReturnType<typeof api.global['stats-cache']['GET']>>;
 type AttachmentRow = SummaryData['attachments'][number];
 type CategoryTotal = SummaryData['categories'][number];
+type HistoryPoint = StatsCacheData['history'][number];
 
 type ProjectOption = {
   id: string;
@@ -330,6 +331,65 @@ const AttachmentsTable: React.FunctionComponent<{
   );
 };
 
+type RangeKey = '7d' | '30d' | '90d';
+
+const RANGE_DAYS: Record<RangeKey, number> = {'7d': 7, '30d': 30, '90d': 90};
+
+const GrowthChart: React.FunctionComponent<{history: HistoryPoint[]}> = ({history}) => {
+  const [range, setRange] = useState<RangeKey>('30d');
+  const points = useMemo(() => history.slice(-RANGE_DAYS[range]), [history, range]);
+
+  const chartWidth = 420;
+  const chartHeight = 120;
+
+  const {linePath, areaPath} = useMemo(() => {
+    if (points.length < 2) {
+      return {linePath: '', areaPath: ''};
+    }
+    const maxSize = Math.max(1, ...points.map((p) => p.totalSize));
+    const stepX = chartWidth / (points.length - 1);
+    const coords = points.map((p, i) => [i * stepX, chartHeight - (p.totalSize / maxSize) * chartHeight]);
+    const line = coords.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x},${y}`).join(' ');
+    const area = `${line} L${chartWidth},${chartHeight} L0,${chartHeight} Z`;
+    return {linePath: line, areaPath: area};
+  }, [points]);
+
+  return (
+    <div className="ai-card ai-chart-card">
+      <div className="ai-chart-head">
+        <h2>Growth over time</h2>
+        <div className="ai-pill-row" role="group" aria-label="Time range">
+          {(Object.keys(RANGE_DAYS) as RangeKey[]).map((r) => (
+            <button
+              key={r}
+              type="button"
+              className="ai-pill"
+              aria-pressed={range === r}
+              onClick={() => setRange(r)}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+      </div>
+      {points.length < 2 ? (
+        <div className="ai-empty">Not enough history yet for this range.</div>
+      ) : (
+        <>
+          <svg viewBox={`0 0 ${chartWidth} ${chartHeight}`} className="ai-growth-svg" preserveAspectRatio="none">
+            <path d={areaPath} className="ai-growth-area"/>
+            <path d={linePath} className="ai-growth-line" fill="none"/>
+          </svg>
+          <div className="ai-growth-labels">
+            <span>{points[0].date}</span>
+            <span>{points[points.length - 1].date} · {formatBytes(points[points.length - 1].totalSize)}</span>
+          </div>
+        </>
+      )}
+    </div>
+  );
+};
+
 function resolveEffectiveMode(
   modeOverride: ModeOverride, canUseCached: boolean, autoWantsCached: boolean,
 ): 'live' | 'cached' {
@@ -457,6 +517,18 @@ const CacheBanner: React.FunctionComponent<{
   </div>
 );
 
+const CachedModeExtras: React.FunctionComponent<{
+  cache: StatsCacheData;
+  attachmentCount: number;
+  refreshing: boolean;
+  onRefresh: () => void;
+}> = ({cache, attachmentCount, refreshing, onRefresh}) => (
+  <>
+    <CacheBanner cache={cache} attachmentCount={attachmentCount} refreshing={refreshing} onRefresh={onRefresh}/>
+    {cache.history.length > 0 && <GrowthChart history={cache.history}/>}
+  </>
+);
+
 const AppComponent: React.FunctionComponent = () => {
   const [projects, setProjects] = useState<ProjectOption[]>([]);
   const [projectId, setProjectId] = useState<string>('');
@@ -532,7 +604,7 @@ const AppComponent: React.FunctionComponent = () => {
       />
 
       {effectiveMode === 'cached' && cache && (
-        <CacheBanner
+        <CachedModeExtras
           cache={cache}
           attachmentCount={display.attachments.length}
           refreshing={refreshing}

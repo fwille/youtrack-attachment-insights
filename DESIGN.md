@@ -470,6 +470,21 @@ to their real values (hourly cron, 55-minute throttle).
   optional polish, ESLint's cyclomatic-complexity rule (max 15) failed the
   build on the single-component version at a complexity of 30.
 
+**Growth-history snapshots** (90-day rolling, §5) added as a `history:
+HistoryPoint[]` field inside the same `statsCache` blob rather than a
+separate extension property — at 90 daily points of `{date, totalSize,
+totalCount}` the whole thing is still tens of KB, nowhere near the 4 MiB
+cap (§14), so no reason to split it. `upsertHistory()` (duplicated across
+`refresh-cache/POST.ts` and the workflow script, same bundler constraint
+as everything else here) replaces today's entry rather than appending —
+safe to call from both the hourly schedule and manual refresh without
+creating duplicate same-day points — and prunes anything older than 90
+days. Verified via repeated manual refreshes today: history stayed at one
+entry, not one-per-call. Frontend: `GrowthChart`, a hand-rolled SVG
+area+line chart (7d/30d/90d range pills) shown only in cached mode — needs
+`app.tsx` refactored further (`CachedModeExtras` wrapper) to keep
+`AppComponent`'s complexity under the same ESLint cap.
+
 ## 16. Next steps
 
 1. ~~Complete first-run setup~~ **Done**.
@@ -484,8 +499,10 @@ to their real values (hourly cron, 55-minute throttle).
    threshold auto-detect, mode picker all working. Workflow execution
    budget at real scale (thousands of issues) still unverified — only
    tested against a 1-issue local instance.
-8. Growth-history snapshots (90-day rolling, §5), then duplicate detection
-   (cached-mode-only, content-hash based, §6/§12 — the workflow rule can
-   now reach `ctx.globalStorage` directly, and `IssueAttachment.content` is
-   available server-side per §12, so hashing has no remaining known
-   blocker), then bulk delete (dry-run + confirm, §5).
+8. ~~Growth-history snapshots~~ **Done** (§15) — 90-day rolling, shown as
+   an SVG growth chart in cached mode.
+9. Duplicate detection (cached-mode-only, content-hash based, §6/§12 — the
+   workflow rule can now reach `ctx.globalStorage` directly, and
+   `IssueAttachment.content` is available server-side per §12, so hashing
+   has no remaining known blocker), then bulk delete (dry-run + confirm,
+   §5).

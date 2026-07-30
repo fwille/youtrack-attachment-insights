@@ -25,6 +25,15 @@ export type AttachmentRow = {
 /**
  * @zod-to-schema
  */
+export type HistoryPoint = {
+  date: string;
+  totalSize: number;
+  totalCount: number;
+};
+
+/**
+ * @zod-to-schema
+ */
 export type StatsCache = {
   computedAt: number;
   totalSize: number;
@@ -33,6 +42,7 @@ export type StatsCache = {
   categories: CategoryTotal[];
   topHeaviest: AttachmentRow[];
   topStalest: AttachmentRow[];
+  history: HistoryPoint[];
 };
 
 export default function handle(ctx: CtxGet<StatsCache, Record<string, never>, "global">): void {
@@ -41,7 +51,7 @@ export default function handle(ctx: CtxGet<StatsCache, Record<string, never>, "g
   if (!raw) {
     ctx.response.json({
       computedAt: 0, totalSize: 0, totalCount: 0, issueCount: 0,
-      categories: [], topHeaviest: [], topStalest: [],
+      categories: [], topHeaviest: [], topStalest: [], history: [],
     });
     return;
   }

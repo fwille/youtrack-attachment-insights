@@ -75,6 +75,22 @@ type AttachmentRow = {
   created: number;
 };
 
+type HistoryPoint = {
+  date: string;
+  totalSize: number;
+  totalCount: number;
+};
+
+function upsertHistory(existing: HistoryPoint[], entry: HistoryPoint): HistoryPoint[] {
+  const isoDateLength = 10;
+  const retentionDays = 90;
+  const msPerDay = 86400000;
+  const withoutToday = existing.filter((h) => h.date !== entry.date);
+  const updated = [...withoutToday, entry].sort((a, b) => a.date.localeCompare(b.date));
+  const cutoffDate = new Date(Date.now() - retentionDays * msPerDay).toISOString().slice(0, isoDateLength);
+  return updated.filter((h) => h.date >= cutoffDate);
+}
+
 // ctx.globalStorage exists at runtime (confirmed empirically) but isn't in the
 // workflow-rule ActionContext type; only the HTTP-handler Ctx type documents it.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -85,10 +101,12 @@ function computeAndStoreCache(ctx: any): void {
   const staleAfterMs = staleAfterMinutes * secondsPerMinute * msPerSecond;
   const now = Date.now();
 
+  let existingHistory: HistoryPoint[] = [];
   const existingRaw = ctx.globalStorage.extensionProperties.statsCache as string | undefined;
   if (existingRaw) {
     try {
-      const existing = JSON.parse(existingRaw) as { computedAt?: number };
+      const existing = JSON.parse(existingRaw) as { computedAt?: number; history?: HistoryPoint[] };
+      existingHistory = existing.history ?? [];
       if (existing.computedAt && now - existing.computedAt < staleAfterMs) {
         return;
       }
@@ -153,8 +171,12 @@ function computeAndStoreCache(ctx: any): void {
     .slice(0, topLimit)
     .map(({ staleDays: _staleDays, ...row }) => row);
 
+  const isoDateLength = 10;
+  const today = new Date(now).toISOString().slice(0, isoDateLength);
+  const history = upsertHistory(existingHistory, { date: today, totalSize, totalCount });
+
   ctx.globalStorage.extensionProperties.statsCache = JSON.stringify({
-    computedAt: now, totalSize, totalCount, issueCount, categories, topHeaviest, topStalest,
+    computedAt: now, totalSize, totalCount, issueCount, categories, topHeaviest, topStalest, history,
   });
 
   console.log(`[refresh-attachment-cache] recomputed: ${totalCount} attachments, ${issueCount} issues, ${totalSize} bytes`);

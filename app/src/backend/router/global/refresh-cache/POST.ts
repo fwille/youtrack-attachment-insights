@@ -87,6 +87,15 @@ export type AttachmentRow = {
 /**
  * @zod-to-schema
  */
+export type HistoryPoint = {
+  date: string;
+  totalSize: number;
+  totalCount: number;
+};
+
+/**
+ * @zod-to-schema
+ */
 export type StatsCache = {
   computedAt: number;
   totalSize: number;
@@ -95,11 +104,33 @@ export type StatsCache = {
   categories: CategoryTotal[];
   topHeaviest: AttachmentRow[];
   topStalest: AttachmentRow[];
+  history: HistoryPoint[];
 };
+
+function upsertHistory(existing: HistoryPoint[], entry: HistoryPoint): HistoryPoint[] {
+  const isoDateLength = 10;
+  const retentionDays = 90;
+  const msPerDay = 86400000;
+  const withoutToday = existing.filter((h) => h.date !== entry.date);
+  const updated = [...withoutToday, entry].sort((a, b) => a.date.localeCompare(b.date));
+  const cutoffDate = new Date(Date.now() - retentionDays * msPerDay).toISOString().slice(0, isoDateLength);
+  return updated.filter((h) => h.date >= cutoffDate);
+}
 
 export default function handle(ctx: CtxPost<Record<string, never>, StatsCache, never, "global">): void {
   const topLimit = 50;
   const computedAt = Date.now();
+
+  let existingHistory: HistoryPoint[] = [];
+  const existingRaw = ctx.globalStorage.extensionProperties.statsCache as string | undefined;
+  if (existingRaw) {
+    try {
+      const existing = JSON.parse(existingRaw) as { history?: HistoryPoint[] };
+      existingHistory = existing.history ?? [];
+    } catch {
+      existingHistory = [];
+    }
+  }
 
   const issues = search(null, '', ctx.currentUser);
 
@@ -156,8 +187,12 @@ export default function handle(ctx: CtxPost<Record<string, never>, StatsCache, n
     .slice(0, topLimit)
     .map(({ staleDays: _staleDays, ...row }) => row);
 
+  const isoDateLength = 10;
+  const today = new Date(computedAt).toISOString().slice(0, isoDateLength);
+  const history = upsertHistory(existingHistory, { date: today, totalSize, totalCount });
+
   const cache: StatsCache = {
-    computedAt, totalSize, totalCount, issueCount, categories, topHeaviest, topStalest,
+    computedAt, totalSize, totalCount, issueCount, categories, topHeaviest, topStalest, history,
   };
 
   ctx.globalStorage.extensionProperties.statsCache = JSON.stringify(cache);

@@ -40,6 +40,12 @@ export const healthCheckResSchema = z.object({
   version: z.string(),
 });
 
+export const historyPointSchema = z.object({
+  date: z.string(),
+  totalSize: z.number(),
+  totalCount: z.number(),
+});
+
 export const issueDetailsReqSchema = z.object({
   issueId: z.string(),
 });
@@ -74,6 +80,7 @@ export const statsCacheSchema = z.object({
   categories: z.array(categoryTotalSchema),
   topHeaviest: z.array(attachmentRowSchema),
   topStalest: z.array(attachmentRowSchema),
+  history: z.array(historyPointSchema),
 });
 
 export const attachmentsSummaryResSchema = z.object({
