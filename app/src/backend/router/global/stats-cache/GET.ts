@@ -12,6 +12,7 @@ export type CategoryTotal = {
  */
 export type AttachmentRow = {
   issueId: string;
+  issueUrl: string;
   issueSummary: string;
   issueUpdated: number;
   name: string;

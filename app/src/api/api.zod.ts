@@ -3,6 +3,7 @@ import { z } from "zod";
 
 export const attachmentRowSchema = z.object({
   issueId: z.string(),
+  issueUrl: z.string(),
   issueSummary: z.string(),
   issueUpdated: z.number(),
   name: z.string(),

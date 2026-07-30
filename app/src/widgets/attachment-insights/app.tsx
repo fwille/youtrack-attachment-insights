@@ -315,7 +315,9 @@ const AttachmentsTable: React.FunctionComponent<{
                   </div>
                 </td>
                 <td>
-                  <div>{row.issueId}</div>
+                  <a className="ai-issue-link" href={row.issueUrl} target="_blank" rel="noopener noreferrer">
+                    {row.issueId}
+                  </a>
                   {row.staleDays > STALE_THRESHOLD_DAYS && (
                     <div className="ai-stale-badge">Stale · {row.staleDays}d</div>
                   )}
@@ -539,7 +541,11 @@ const DuplicatesPanel: React.FunctionComponent<{groups: DuplicateGroup[]}> = ({g
             <ul className="ai-dup-items">
               {g.attachments.map((a) => (
                 <li key={`${a.issueId}-${a.name}-${a.created}`}>
-                  <span className="ai-file-name">{a.name}</span> — {a.issueId} · {a.author}
+                  <span className="ai-file-name">{a.name}</span> —{' '}
+                  <a className="ai-issue-link" href={a.issueUrl} target="_blank" rel="noopener noreferrer">
+                    {a.issueId}
+                  </a>{' '}
+                  · {a.author}
                 </li>
               ))}
             </ul>

@@ -331,6 +331,15 @@ table.ai-table {
   color: var(--muted);
 }
 
+.ai-issue-link {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.ai-issue-link:hover {
+  text-decoration: underline;
+}
+
 .ai-stale-badge {
   display: inline-flex;
   align-items: center;

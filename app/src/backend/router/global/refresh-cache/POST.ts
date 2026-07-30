@@ -74,6 +74,7 @@ export type CategoryTotal = {
  */
 export type AttachmentRow = {
   issueId: string;
+  issueUrl: string;
   issueSummary: string;
   issueUpdated: number;
   name: string;
@@ -206,6 +207,7 @@ export default function handle(ctx: CtxPost<Record<string, never>, StatsCache, n
 
       const row: AttachmentRow = {
         issueId: issue.id,
+        issueUrl: issue.url,
         issueSummary: issue.summary,
         issueUpdated: issue.updated,
         name: attachment.name,
