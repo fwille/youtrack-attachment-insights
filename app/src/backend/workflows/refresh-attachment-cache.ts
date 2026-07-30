@@ -1,4 +1,4 @@
-import { Issue } from '@jetbrains/youtrack-scripting-api/entities';
+import { Issue, IssueAttachment } from '@jetbrains/youtrack-scripting-api/entities';
 import { search } from '@jetbrains/youtrack-scripting-api/search';
 import { requirements } from '../requirements';
 
@@ -91,6 +91,48 @@ function upsertHistory(existing: HistoryPoint[], entry: HistoryPoint): HistoryPo
   return updated.filter((h) => h.date >= cutoffDate);
 }
 
+type DuplicateGroup = {
+  size: number;
+  count: number;
+  wastedBytes: number;
+  attachments: AttachmentRow[];
+};
+
+function findDuplicateGroups(candidates: Array<{ ref: IssueAttachment; row: AttachmentRow }>): DuplicateGroup[] {
+  const duplicateGroupLimit = 20;
+
+  const bySize = new Map<number, Array<{ ref: IssueAttachment; row: AttachmentRow }>>();
+  candidates.forEach((c) => {
+    const list = bySize.get(c.row.size) ?? [];
+    list.push(c);
+    bySize.set(c.row.size, list);
+  });
+
+  const groups: DuplicateGroup[] = [];
+  bySize.forEach((sizeGroup, size) => {
+    if (sizeGroup.length < 2) {
+      return;
+    }
+    const byContent = new Map<string, AttachmentRow[]>();
+    sizeGroup.forEach((c) => {
+      const content = c.ref.base64Content;
+      const list = byContent.get(content) ?? [];
+      list.push(c.row);
+      byContent.set(content, list);
+    });
+    byContent.forEach((rows) => {
+      if (rows.length < 2) {
+        return;
+      }
+      groups.push({ size, count: rows.length, wastedBytes: size * (rows.length - 1), attachments: rows });
+    });
+  });
+
+  return groups
+    .sort((a, b) => b.wastedBytes - a.wastedBytes)
+    .slice(0, duplicateGroupLimit);
+}
+
 // ctx.globalStorage exists at runtime (confirmed empirically) but isn't in the
 // workflow-rule ActionContext type; only the HTTP-handler Ctx type documents it.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -120,6 +162,7 @@ function computeAndStoreCache(ctx: any): void {
 
   const totals = new Map<AttachmentCategory, { count: number; totalSize: number }>();
   const allRows: Array<AttachmentRow & { staleDays: number }> = [];
+  const duplicateCandidates: Array<{ ref: IssueAttachment; row: AttachmentRow }> = [];
   let totalSize = 0;
   let totalCount = 0;
   let issueCount = 0;
@@ -141,7 +184,7 @@ function computeAndStoreCache(ctx: any): void {
       const msPerDay = 86400000;
       const staleDays = Math.max(0, Math.floor((now - issue.updated) / msPerDay));
 
-      allRows.push({
+      const row: AttachmentRow = {
         issueId: issue.id,
         issueSummary: issue.summary,
         issueUpdated: issue.updated,
@@ -151,10 +194,17 @@ function computeAndStoreCache(ctx: any): void {
         mimeType: attachment.mimeType,
         author: attachment.author?.fullName || attachment.author?.login || 'Unknown',
         created: attachment.created,
-        staleDays,
-      });
+      };
+
+      allRows.push({ ...row, staleDays });
+
+      if (attachment.size > 0) {
+        duplicateCandidates.push({ ref: attachment, row });
+      }
     });
   });
+
+  const duplicates = findDuplicateGroups(duplicateCandidates);
 
   const categories = allCategories().map((category) => {
     const bucket = totals.get(category) ?? { count: 0, totalSize: 0 };
@@ -176,7 +226,7 @@ function computeAndStoreCache(ctx: any): void {
   const history = upsertHistory(existingHistory, { date: today, totalSize, totalCount });
 
   ctx.globalStorage.extensionProperties.statsCache = JSON.stringify({
-    computedAt: now, totalSize, totalCount, issueCount, categories, topHeaviest, topStalest, history,
+    computedAt: now, totalSize, totalCount, issueCount, categories, topHeaviest, topStalest, history, duplicates,
   });
 
   console.log(`[refresh-attachment-cache] recomputed: ${totalCount} attachments, ${issueCount} issues, ${totalSize} bytes`);

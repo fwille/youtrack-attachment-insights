@@ -485,6 +485,29 @@ area+line chart (7d/30d/90d range pills) shown only in cached mode — needs
 `app.tsx` refactored further (`CachedModeExtras` wrapper) to keep
 `AppComponent`'s complexity under the same ESLint cap.
 
+**Duplicate detection** (cached-mode-only, §6) implemented as planned —
+content comparison rather than a real hash. Reconsidered the §6 plan's
+"SHA-256" framing once actually implementing it: YouTrack's workflow/app
+JS runtime is JVM-hosted (confirmed indirectly — the §14 storage-limit
+error message, "ByteIterable length is greater than max allowed size," is
+Java/Xodus terminology), not Node.js, so Node's `crypto` module isn't
+available, and a from-scratch JS hash implementation would need its own
+lookup tables — right back into the module-scope-`const`-gets-dropped
+bundler bug (§12) for no real benefit. `IssueAttachment.base64Content` is
+already a direct string; comparing it for exact equality within a
+same-size bucket is strictly *more* correct than hashing (zero collision
+risk) and needs no library at all. Two-phase cost control as planned:
+group by exact `size` first (cheap, already have it from the main scan),
+only touch `.base64Content` — the expensive part, since it pulls full
+attachment bytes — for attachments that land in a size-bucket with more
+than one member. Verified for real, not just against an empty case:
+downloaded an existing test attachment via the REST API, re-uploaded its
+exact bytes as a new attachment on the same issue, refreshed the cache,
+and confirmed the pair was correctly grouped (`wastedBytes` computed
+correctly) while the third, differently-sized attachment was correctly
+left out. Response bounded to the top 20 groups by `wastedBytes`. Left the
+test duplicate attachment on Demo project as a visible example in the UI.
+
 ## 16. Next steps
 
 1. ~~Complete first-run setup~~ **Done**.
@@ -501,8 +524,11 @@ area+line chart (7d/30d/90d range pills) shown only in cached mode — needs
    tested against a 1-issue local instance.
 8. ~~Growth-history snapshots~~ **Done** (§15) — 90-day rolling, shown as
    an SVG growth chart in cached mode.
-9. Duplicate detection (cached-mode-only, content-hash based, §6/§12 — the
-   workflow rule can now reach `ctx.globalStorage` directly, and
-   `IssueAttachment.content` is available server-side per §12, so hashing
-   has no remaining known blocker), then bulk delete (dry-run + confirm,
-   §5).
+9. ~~Duplicate detection~~ **Done** (§15) — content comparison (not a real
+   hash — see §15 for why), two-phase cost bound, verified against a real
+   uploaded duplicate.
+10. Bulk delete (dry-run + confirm, §5) — the last planned v1 feature.
+    Needs: a way to select attachments across the table/duplicates panel,
+    a preview step showing exactly what will be deleted, then the actual
+    delete call. Real destructive-action UX — needs care, not just a
+    button.

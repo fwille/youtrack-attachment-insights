@@ -10,6 +10,7 @@ type StatsCacheData = Awaited<ReturnType<typeof api.global['stats-cache']['GET']
 type AttachmentRow = SummaryData['attachments'][number];
 type CategoryTotal = SummaryData['categories'][number];
 type HistoryPoint = StatsCacheData['history'][number];
+type DuplicateGroup = StatsCacheData['duplicates'][number];
 
 type ProjectOption = {
   id: string;
@@ -517,6 +518,38 @@ const CacheBanner: React.FunctionComponent<{
   </div>
 );
 
+const DuplicatesPanel: React.FunctionComponent<{groups: DuplicateGroup[]}> = ({groups}) => {
+  if (groups.length === 0) {
+    return null;
+  }
+  const totalWasted = groups.reduce((sum, g) => sum + g.wastedBytes, 0);
+
+  return (
+    <div className="ai-card ai-table-card">
+      <div className="ai-chart-head">
+        <h2>Possible duplicates</h2>
+        <span className="ai-muted">{groups.length} groups · {formatBytes(totalWasted)} reclaimable</span>
+      </div>
+      <div className="ai-dup-list">
+        {groups.map((g) => (
+          <div className="ai-dup-group" key={`${g.size}-${g.count}`}>
+            <div className="ai-muted">
+              {g.count} copies · {formatBytes(g.size)} each · {formatBytes(g.wastedBytes)} wasted
+            </div>
+            <ul className="ai-dup-items">
+              {g.attachments.map((a) => (
+                <li key={`${a.issueId}-${a.name}-${a.created}`}>
+                  <span className="ai-file-name">{a.name}</span> — {a.issueId} · {a.author}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
 const CachedModeExtras: React.FunctionComponent<{
   cache: StatsCacheData;
   attachmentCount: number;
@@ -526,6 +559,7 @@ const CachedModeExtras: React.FunctionComponent<{
   <>
     <CacheBanner cache={cache} attachmentCount={attachmentCount} refreshing={refreshing} onRefresh={onRefresh}/>
     {cache.history.length > 0 && <GrowthChart history={cache.history}/>}
+    <DuplicatesPanel groups={cache.duplicates}/>
   </>
 );
 

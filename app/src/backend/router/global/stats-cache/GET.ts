@@ -34,6 +34,16 @@ export type HistoryPoint = {
 /**
  * @zod-to-schema
  */
+export type DuplicateGroup = {
+  size: number;
+  count: number;
+  wastedBytes: number;
+  attachments: AttachmentRow[];
+};
+
+/**
+ * @zod-to-schema
+ */
 export type StatsCache = {
   computedAt: number;
   totalSize: number;
@@ -43,6 +53,7 @@ export type StatsCache = {
   topHeaviest: AttachmentRow[];
   topStalest: AttachmentRow[];
   history: HistoryPoint[];
+  duplicates: DuplicateGroup[];
 };
 
 export default function handle(ctx: CtxGet<StatsCache, Record<string, never>, "global">): void {
@@ -51,7 +62,7 @@ export default function handle(ctx: CtxGet<StatsCache, Record<string, never>, "g
   if (!raw) {
     ctx.response.json({
       computedAt: 0, totalSize: 0, totalCount: 0, issueCount: 0,
-      categories: [], topHeaviest: [], topStalest: [], history: [],
+      categories: [], topHeaviest: [], topStalest: [], history: [], duplicates: [],
     });
     return;
   }

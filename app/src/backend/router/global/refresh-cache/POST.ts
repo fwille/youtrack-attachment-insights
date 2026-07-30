@@ -1,4 +1,4 @@
-import { Issue } from '@jetbrains/youtrack-scripting-api/entities';
+import { Issue, IssueAttachment } from '@jetbrains/youtrack-scripting-api/entities';
 import { search } from '@jetbrains/youtrack-scripting-api/search';
 
 // Same constraint as attachments-summary/GET.ts: the backend router-bundling
@@ -96,6 +96,16 @@ export type HistoryPoint = {
 /**
  * @zod-to-schema
  */
+export type DuplicateGroup = {
+  size: number;
+  count: number;
+  wastedBytes: number;
+  attachments: AttachmentRow[];
+};
+
+/**
+ * @zod-to-schema
+ */
 export type StatsCache = {
   computedAt: number;
   totalSize: number;
@@ -105,7 +115,43 @@ export type StatsCache = {
   topHeaviest: AttachmentRow[];
   topStalest: AttachmentRow[];
   history: HistoryPoint[];
+  duplicates: DuplicateGroup[];
 };
+
+function findDuplicateGroups(candidates: Array<{ ref: IssueAttachment; row: AttachmentRow }>): DuplicateGroup[] {
+  const duplicateGroupLimit = 20;
+
+  const bySize = new Map<number, Array<{ ref: IssueAttachment; row: AttachmentRow }>>();
+  candidates.forEach((c) => {
+    const list = bySize.get(c.row.size) ?? [];
+    list.push(c);
+    bySize.set(c.row.size, list);
+  });
+
+  const groups: DuplicateGroup[] = [];
+  bySize.forEach((sizeGroup, size) => {
+    if (sizeGroup.length < 2) {
+      return;
+    }
+    const byContent = new Map<string, AttachmentRow[]>();
+    sizeGroup.forEach((c) => {
+      const content = c.ref.base64Content;
+      const list = byContent.get(content) ?? [];
+      list.push(c.row);
+      byContent.set(content, list);
+    });
+    byContent.forEach((rows) => {
+      if (rows.length < 2) {
+        return;
+      }
+      groups.push({ size, count: rows.length, wastedBytes: size * (rows.length - 1), attachments: rows });
+    });
+  });
+
+  return groups
+    .sort((a, b) => b.wastedBytes - a.wastedBytes)
+    .slice(0, duplicateGroupLimit);
+}
 
 function upsertHistory(existing: HistoryPoint[], entry: HistoryPoint): HistoryPoint[] {
   const isoDateLength = 10;
@@ -136,6 +182,7 @@ export default function handle(ctx: CtxPost<Record<string, never>, StatsCache, n
 
   const totals = new Map<AttachmentCategory, { count: number; totalSize: number }>();
   const allRows: Array<AttachmentRow & { staleDays: number }> = [];
+  const duplicateCandidates: Array<{ ref: IssueAttachment; row: AttachmentRow }> = [];
   let totalSize = 0;
   let totalCount = 0;
   let issueCount = 0;
@@ -157,7 +204,7 @@ export default function handle(ctx: CtxPost<Record<string, never>, StatsCache, n
       const msPerDay = 86400000;
       const staleDays = Math.max(0, Math.floor((computedAt - issue.updated) / msPerDay));
 
-      allRows.push({
+      const row: AttachmentRow = {
         issueId: issue.id,
         issueSummary: issue.summary,
         issueUpdated: issue.updated,
@@ -167,10 +214,20 @@ export default function handle(ctx: CtxPost<Record<string, never>, StatsCache, n
         mimeType: attachment.mimeType,
         author: attachment.author?.fullName || attachment.author?.login || 'Unknown',
         created: attachment.created,
-        staleDays,
-      });
+      };
+
+      allRows.push({ ...row, staleDays });
+
+      // Two-phase duplicate detection: findDuplicateGroups only fetches
+      // content (expensive) for attachments that share an exact size with
+      // something else — everything else is filtered out before that happens.
+      if (attachment.size > 0) {
+        duplicateCandidates.push({ ref: attachment, row });
+      }
     });
   });
+
+  const duplicates = findDuplicateGroups(duplicateCandidates);
 
   const categories: CategoryTotal[] = allCategories().map((category) => {
     const bucket = totals.get(category) ?? { count: 0, totalSize: 0 };
@@ -192,7 +249,7 @@ export default function handle(ctx: CtxPost<Record<string, never>, StatsCache, n
   const history = upsertHistory(existingHistory, { date: today, totalSize, totalCount });
 
   const cache: StatsCache = {
-    computedAt, totalSize, totalCount, issueCount, categories, topHeaviest, topStalest, history,
+    computedAt, totalSize, totalCount, issueCount, categories, topHeaviest, topStalest, history, duplicates,
   };
 
   ctx.globalStorage.extensionProperties.statsCache = JSON.stringify(cache);

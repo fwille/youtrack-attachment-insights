@@ -23,6 +23,13 @@ export const categoryTotalSchema = z.object({
   totalSize: z.number(),
 });
 
+export const duplicateGroupSchema = z.object({
+  size: z.number(),
+  count: z.number(),
+  wastedBytes: z.number(),
+  attachments: z.array(attachmentRowSchema),
+});
+
 export const echoReqSchema = z.object({
   message: z.string(),
   metadata: z.record(z.string(), z.unknown()).optional(),
@@ -81,6 +88,7 @@ export const statsCacheSchema = z.object({
   topHeaviest: z.array(attachmentRowSchema),
   topStalest: z.array(attachmentRowSchema),
   history: z.array(historyPointSchema),
+  duplicates: z.array(duplicateGroupSchema),
 });
 
 export const attachmentsSummaryResSchema = z.object({
