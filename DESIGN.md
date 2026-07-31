@@ -105,6 +105,7 @@ alternatives considered, and how each was verified.
 | Pure widget logic lives in `logic.ts`, separate from `app.tsx` | `app.tsx` calls `await YTApp.register()` at module scope, so it can only be imported inside the real widget iframe — never in a plain Node test | §22 |
 | Backend tests import the real router/workflow files directly, with `@jetbrains/youtrack-scripting-api/*` aliased to local stubs in `vitest.config.ts` | That package only exists inside YouTrack's own runtime, not as an installable module — nothing to resolve without a stand-in | §22 |
 | `ExtractRPCFromHandler` (`src/backend/types/utility.d.ts`) rewritten as small composed extractions rather than one compound conditional pattern | The generator-scaffolded original silently type-checked every API-derived type as `never` project-wide; nothing caught it because nothing ran `tsc` before §23 | §23 |
+| `@jetbrains/youtrack-apps-tools` pin lifted to `0.1.3` (paired with `workflow-types@~2026.2.0`) | Re-tested rather than assumed still-broken when Dependabot proposed it; the ESM build bug that justified the original §9 pin no longer reproduces | §24 |
 
 ### API surface
 
@@ -267,7 +268,7 @@ broken down by file type/category, and lets you search across attachments.
   personal/internal tool — manual/CLI deploy is the path.
 - **Workflow script execution budget**: JetBrains docs don't publish hard
   numbers. Treat as **empirical** — validate against your actual
-  self-hosted instance during prototyping (§24 step 5) rather than assuming
+  self-hosted instance during prototyping (§25 step 5) rather than assuming
   numbers from docs. A defensive pattern (e.g. round-robin scheduling across
   projects rather than scanning everything on every run) is likely
   warranted regardless of the exact limit.
@@ -326,7 +327,7 @@ roughly in order of cost:
   instance to confirm practical payload size limits before locking in the
   schema (see §4).
 - **Workflow script execution budget**: no hard numbers in docs; validate
-  empirically once prototyping against the real instance (§24 step 5).
+  empirically once prototyping against the real instance (§25 step 5).
 
 ### 8. Visual direction (v1)
 
@@ -425,20 +426,20 @@ resurface on a fresh machine if skipped):
   `engines: "18 || 20 || >=22"` — Node 21 pointedly excluded. **Fix**:
   installed Node 20 LTS via `nvm` and added `app/.nvmrc` (`20`) so this
   doesn't recur silently.
-- **`@jetbrains/youtrack-apps-tools@^0.1.0` resolves to `0.1.3`**, which
+- ~~**`@jetbrains/youtrack-apps-tools@^0.1.0` resolves to `0.1.3`**, which
   both (a) has a peer-dependency conflict with the generator's own pinned
   `@jetbrains/youtrack-workflow-types@~2026.1.0` (0.1.3 wants
   `>=2026.2.0`), and (b) has the broken ESM build above — reproduced even
   after bumping the workflow-types pin to satisfy the peer requirement, so
   it's not just a peer-resolution artifact. **Fix**: pinned
   `@jetbrains/youtrack-apps-tools` to the exact working version `0.1.1`
-  (compatible peer range `>=2026.1.0`, no ESM issue) in `app/package.json`.
-  Worth re-checking against a future `apps-tools` release — this looks
-  like an upstream packaging bug, not something we should have to pin
-  around long-term.
-- `npm install` reports 14 high-severity advisories (not investigated —
-  flagging for a deliberate look later rather than blind `npm audit fix
-  --force`, which could reintroduce the peer/ESM issues just fixed).
+  (compatible peer range `>=2026.1.0`, no ESM issue) in
+  `app/package.json`.~~ **Re-tested and resolved, see §24**: bumped to
+  `0.1.3` (paired with `workflow-types@~2026.2.0` to satisfy the peer
+  requirement) once Dependabot flagged it; the ESM bug no longer
+  reproduces.
+- `npm install` reports 14 high-severity advisories — **triaged in §21**,
+  not left unexamined.
 
 Verified: `npm run lint:fix` clean, `npm run build` succeeds end-to-end
 (backend bundle, frontend bundle, manifest validation all pass).
@@ -1327,7 +1328,79 @@ a real Playwright pass against the local instance — all unaffected,
 confirming none of this changed runtime behavior, only made the type
 system actually tell the truth.
 
-### 24. Next steps
+### 24. Dependabot's first batch: 11 PRs, reviewed and resolved individually
+
+`.github/dependabot.yml` (§22) opened 11 PRs within about a minute of
+being added — every dependency across `app/`'s npm tree and
+`.github/workflows/` that had a newer version available. Reviewed each
+on its own merits rather than batch-accepting or batch-ignoring.
+
+**Merged directly (6)** — CI green, clean diffs, no code changes needed:
+`actions/checkout` and `actions/setup-node` (4→7, official GitHub
+actions), `core-js` (3.38.0→3.49.0), `@types/node` (24.13.3→26.1.2),
+`globals` (15.15.0→17.8.0), `eslint-plugin-react-refresh`
+(0.4.26→0.5.3). The last four are major-version jumps by number, but
+all are either type declarations or eslint config data with no runtime
+surface of their own — CI passing was sufficient confidence, no
+separate manual verification needed beyond what the pipeline already
+checks. Merged one at a time (`gh pr merge --squash`), not in a batch:
+they all touch `package-lock.json`, so later PRs routinely became
+unmergeable after an earlier one landed. GitHub's Dependabot rebases
+automatically on conflict, but not always immediately — PR #11 needed
+an explicit `@dependabot rebase` comment to unstick it after four
+sequential merges ahead of it.
+
+**Handled manually, not via the PRs as opened (2)**: `@jetbrains/youtrack-apps-tools`
+(#7, 0.1.1→0.1.3) and `@jetbrains/youtrack-workflow-types` (#5,
+2026.1.1→2026.2.0) are exactly the two packages §9 pinned deliberately,
+and exactly the scenario the dependabot.yml comment anticipated — "a
+bump proposal is the signal to go re-test, not something to suppress."
+Bumping apps-tools alone reliably fails `npm ci` outright (peer conflict:
+0.1.3 wants `workflow-types >=2026.2.0`, we were pinned to `~2026.1.0`),
+which is why Dependabot's one-PR-per-package model couldn't land either
+half alone — confirmed via #7's own CI log. Paired the two locally
+instead: `npm install` with both bumped together resolves cleanly, and
+critically, the actual reason for the original pin — a broken ESM build
+in 0.1.3 — **no longer reproduces**. Verified thoroughly, not just
+"install succeeded": full pipeline (`clean`, `build:backend`,
+`typecheck`, `lint`, `test`, `build:frontend`, manifest validation) and
+a real deploy + Playwright smoke test against the local instance, all
+passing and behaviorally identical to before. Committed directly
+(`1d8d9dd`) rather than merging either PR, then closed both #5 and #7
+with a comment pointing here — merging them as-opened would have
+either failed outright (#7 alone) or left #7 permanently unmergeable
+(#5 alone, without its pair). Bonus: `workflow-types@~2026.2.0` now
+matches the local test instance's actual version
+(`jetbrains/youtrack:2026.2.17765`) instead of trailing a full minor
+version behind it. §9 updated to reflect this as resolved rather than
+an open pin to keep re-litigating.
+
+**Closed, not merged (3)** — each needs real follow-up work, not just
+accepting a version bump:
+- `vite-plugin-static-copy` (#3, 2.3.2→4.1.1): v4 changed src/dest path
+  resolution; our own `{src: "../manifest.json", dest: "."}` copy
+  target now fails with `cp returned EINVAL (src and dest cannot be the
+  same)`. Needs our own `vite.config.ts` fixed, not just the dependency
+  bumped.
+- `eslint-plugin-react-hooks` (#4, 5.2.0→7.1.1): v7 adds
+  `react-hooks/purity` and `react-hooks/set-state-in-effect`, both of
+  which flag real, existing patterns in `app.tsx` (`Date.now()` inside
+  what the rule considers a pure computation; `setLoading(false)` called
+  synchronously inside a `useEffect` body). Legitimate modern React
+  guidance, but adopting it means actually restructuring those effects —
+  a deliberate follow-up, not a routine bump.
+- `@vitejs/plugin-react` (#10, 4.7.0→6.0.4): v6 requires `vite ^8.0.0`;
+  we're on `vite ^6.0.1`, and `@jetbrains/youtrack-apps-tools` itself
+  (even at 0.1.3) only declares peer support for `vite ^5.0.0 || ^6.0.0`
+  — this would mean a vite 8 migration the app's own toolchain doesn't
+  claim to support yet.
+
+All three closed with a comment explaining why, so a future look isn't
+starting from zero. `npm audit` stayed at 8 (§21's accepted
+`@eslint/eslintrc` chain) — none of the merged bumps touched it either
+way.
+
+### 25. Next steps
 
 1. ~~Complete first-run setup~~ **Done**.
 2. ~~Create a test project~~ **Done** — "Demo project."
@@ -1393,6 +1466,12 @@ system actually tell the truth.
     fixed a handler-scope parameter to `string` instead of inferring it) —
     both fixed; every API-derived type in `app.tsx` had been silently
     type-checking as `never` since the project's first commit.
+21. ~~Review and resolve Dependabot's first batch~~ **Done** (§24) — 11
+    PRs, reviewed individually: 6 merged directly, 2 handled manually
+    (the `youtrack-apps-tools`/`workflow-types` pair from §9, re-tested
+    and confirmed fixed rather than assumed), 3 closed with an
+    explanation since each needs real follow-up work, not just a version
+    bump.
 
 All planned v1 features are now built. Staying at `0.1.0` for now rather
 than bumping to `1.0.0` — deliberate, not an oversight (see §20). Remaining
