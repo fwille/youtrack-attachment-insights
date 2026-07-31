@@ -2,6 +2,7 @@
   "name": "attachment-insights",
   "title": "Attachment Insights",
   "description": "See attachment storage usage by type and search across attachments",
+  "version": "0.1.0",
   "$schema": "https://json.schemastore.org/youtrack-app.json",
   "vendor": {
     "name": "Fiona Wille",
