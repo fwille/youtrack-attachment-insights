@@ -76,9 +76,19 @@ up as it happened rather than after the fact.
 
 - A self-hosted YouTrack instance you can install apps on (needs
   **Update Project** or **Low-level Admin Write** permission to upload).
-- [Node.js 20 LTS](https://nodejs.org/) (the app pins this via
-  `app/.nvmrc` — a newer non-LTS Node has been observed to break the
-  build, see `DESIGN.md` §9).
+- **Node.js 20 LTS — not 21, not any other odd-numbered ("Current")
+  release.** This isn't a soft preference: Node 21 breaks this build with
+  a real error (an ESM/CJS interop bug in a bundled dependency — see
+  "Troubleshooting" below and `DESIGN.md` §9). 20 is what's pinned in
+  `app/.nvmrc` and what's actually been tested; 22 LTS is very likely
+  fine too (same reasoning — it's LTS, not "Current" — but hasn't been
+  verified against this project specifically, so 20 is the safe default).
+  **Step 1 below makes sure you're actually on the pinned version**
+  before anything else runs.
+- [nvm](https://github.com/nvm-sh/nvm) (or another Node version manager)
+  to pick up that pin automatically. Don't have one? Install Node 20 LTS
+  directly from [nodejs.org](https://nodejs.org/) instead and skip the
+  `nvm` lines below.
 - A **permanent token** for your YouTrack account: profile → **Account
   Security** → **New Token**. See
   [managing permanent tokens](https://www.jetbrains.com/help/youtrack/server/manage-permanent-token.html).
@@ -87,12 +97,20 @@ up as it happened rather than after the fact.
 
 ```bash
 cd app
+
+# 1. Get on the right Node version FIRST — do not skip this.
+nvm install       # installs the version pinned in .nvmrc (20) if missing
+nvm use           # switches to it
+node -v           # sanity check: should print v20.x, never v21.x
+
+# 2. Install dependencies
 npm install
 
-# Create app/.env (copy app/.env.example) with:
+# 3. Create app/.env (copy app/.env.example) with:
 #   YOUTRACK_HOST=https://your-youtrack-instance.example.com
 #   YOUTRACK_TOKEN=perm:your-token-here
 
+# 4. Build and deploy
 npm run build
 npm run upload-local
 ```
@@ -146,6 +164,53 @@ npm run watch   # rebuild + auto-upload on file changes (no hot reload)
 npm run dev     # same, but with instant frontend hot reload
 npm run lint    # ESLint (also runs as part of `npm run build`)
 ```
+
+## Troubleshooting
+
+### `SyntaxError: Named export 'youtrackApiGenerator' not found` / `Cannot use import statement outside a module`
+
+You're on Node 21 (or some other non-LTS "Current" release). Run `node -v`
+to confirm — if it doesn't print `v20.x`, that's the problem, not
+anything specific to your setup. Fix:
+
+```bash
+cd app
+nvm install
+nvm use
+node -v   # confirm v20.x now
+
+# If node_modules was already installed under the wrong Node version,
+# reinstall clean rather than rebuilding on top of it:
+rm -rf node_modules package-lock.json
+npm install
+
+npm run build
+```
+
+This isn't a one-off fluke — Node's release model alternates LTS
+(even-numbered: 18, 20, 22...) and "Current" (odd-numbered: 19, 21, 23...)
+releases. Current releases exist for early access to upcoming features,
+get roughly six months of support, and aren't meant as a build target.
+ESM/CJS interop specifically — which is what breaks here — is one of the
+parts of Node that has changed the most across recent versions, so this
+class of bug shows up disproportionately on non-LTS releases. Some of
+this project's own dependencies declare `engines: "18 || 20 || >=22"` in
+their `package.json`, pointedly excluding 21.
+
+### `401 Unauthorized` on upload
+
+- Check `app/.env` has the right `YOUTRACK_HOST` and a non-expired
+  `YOUTRACK_TOKEN`.
+- Confirm the token's account has **Update Project** or **Low-level
+  Admin Write** permission.
+
+### Widget doesn't show up in the sidebar after upload
+
+Check **Administration → Apps → Attachment Insights** is enabled. If
+you've since changed the app icon and the sidebar still shows the old
+one, that's very likely browser cache (the icon URL has no
+cache-busting parameter) — hard-refresh (Ctrl+Shift+R) rather than a
+normal reload.
 
 ## Known limitations
 
