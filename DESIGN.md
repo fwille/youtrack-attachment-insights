@@ -184,6 +184,10 @@ regardless of scope.
   against a local instance with a handful of issues; runtime on an
   instance with thousands of issues hasn't been measured.
 - ~~No LICENSE file~~ **Resolved** — MIT, added in §20's follow-up.
+- **8 `npm install` advisories remain, tracked and accepted** (§21) — all
+  one CVE, all inside `eslint`'s own dependency tree (devDependency-only,
+  never shipped), blocked on an upstream `@eslint/eslintrc` release that
+  doesn't exist yet.
 
 ---
 
@@ -260,7 +264,7 @@ broken down by file type/category, and lets you search across attachments.
   personal/internal tool — manual/CLI deploy is the path.
 - **Workflow script execution budget**: JetBrains docs don't publish hard
   numbers. Treat as **empirical** — validate against your actual
-  self-hosted instance during prototyping (§21 step 5) rather than assuming
+  self-hosted instance during prototyping (§22 step 5) rather than assuming
   numbers from docs. A defensive pattern (e.g. round-robin scheduling across
   projects rather than scanning everything on every run) is likely
   warranted regardless of the exact limit.
@@ -319,7 +323,7 @@ roughly in order of cost:
   instance to confirm practical payload size limits before locking in the
   schema (see §4).
 - **Workflow script execution budget**: no hard numbers in docs; validate
-  empirically once prototyping against the real instance (§21 step 5).
+  empirically once prototyping against the real instance (§22 step 5).
 
 ### 8. Visual direction (v1)
 
@@ -1063,9 +1067,62 @@ after more real-instance usage (**resolved for now**: staying at `0.1.0`
 until the workflow-execution-budget question below has a real answer);
 the still-unverified workflow-execution-budget-at-scale question (§7/§15,
 long-standing, not new); and the 14 `npm install` advisories noted but
-never triaged back in §9.
+never triaged back in §9 (**triaged, see §21**: 6 fixed, 8 accepted as a
+documented, currently-unfixable upstream gap).
 
-### 21. Next steps
+### 21. npm audit triage (done) — real fix for 6 of 14, rest is a confirmed upstream gap
+
+The 14 advisories flagged back in §9 were never actually 14 distinct
+vulnerabilities — npm audit counts every dependency *path* that transitively
+touches a vulnerable package, and all 14 traced back to exactly one CVE
+(`brace-expansion` DoS via unbounded expansion length,
+[GHSA-mh99-v99m-4gvg](https://github.com/advisories/GHSA-mh99-v99m-4gvg)),
+reachable through two separate root causes. Traced both with `npm ls
+brace-expansion` rather than guessing from the advisory's confusingly wide
+version ranges.
+
+**Root cause 1 (fixed): `ts-to-zod → @oclif/core → ejs@3.1.10 → jake →
+filelist → minimatch@5.1.9`.** `ejs`'s own `package.json` lists `jake` as a
+runtime `dependency`, but it's only actually used by `ejs`'s own `npm test`
+script — dead weight for every consumer, including us. `ejs@6.0.1` (latest)
+drops it entirely. Added a package.json `overrides` entry forcing
+`ejs` to `^6.0.1` throughout the tree. **This is a real fix, not a
+workaround**: verified the whole chain (and 6 of the 14 advisory paths)
+disappeared from `npm audit`, confirmed the Zod-schema-generation step
+(the actual thing that depends on this chain, via
+`@jetbrains/youtrack-apps-tools` → `ts-to-zod` → `@oclif/core`) still
+produces byte-identical output (`git diff` on the generated
+`api.zod.ts` — empty), and ran a full rebuild + lint + Playwright pass
+against the local instance to confirm nothing else broke.
+
+**Root cause 2 (accepted, not fixed): `@eslint/eslintrc@3.3.6 →
+minimatch@3.1.5 → brace-expansion@1.1.18`.** `@eslint/eslintrc` (the
+`FlatCompat` shim `eslint.config.mjs` genuinely depends on, to load
+`@jetbrains/eslint-config` — not a candidate for removal) is *already on
+its latest release*, and that release itself pins `minimatch: ^3.1.5`.
+Confirmed there's no fixed brace-expansion release compatible with that
+old API: the patched line only starts at `5.0.8`, and minimatch's own
+brace-expansion consumption changed incompatibly somewhere before that
+point — tried forcing `brace-expansion` to `^5.0.9` globally first (the
+obvious naive fix) and it broke `eslint` outright (`TypeError: expand is
+not a function`, since `@eslint/config-array`'s dependency chain shares
+the same hoisted `minimatch@3.1.5`). Reverted that attempt immediately;
+the `overrides` entry that shipped is the narrower `ejs` one only.
+
+**Why this is safe to accept as a tracked, unfixed gap rather than force
+something riskier**: every affected path is `eslint`/`ts-to-zod`
+build-and-lint tooling — devDependencies, never bundled into the shipped
+widget or backend (`dist/`). The vulnerability itself is a DoS triggered
+by *processing a maliciously crafted brace-expansion pattern* — something
+that would require an attacker-controlled glob/brace string to reach this
+code, which never happens here: the only inputs this tooling ever
+processes are this repository's own source files and its own
+`eslint.config.mjs`, both fully trusted. No fix will be pursued further
+until `@eslint/eslintrc` itself ships a release with an updated
+`minimatch` pin — re-check on future `npm install` / dependency bumps
+rather than revisiting proactively.
+
+### 22. Next steps
 
 1. ~~Complete first-run setup~~ **Done**.
 2. ~~Create a test project~~ **Done** — "Demo project."
@@ -1105,10 +1162,18 @@ never triaged back in §9.
     finding, fixed), dead generator-scaffold code removed, this doc
     restructured.
 15. ~~Add a LICENSE~~ **Done** — MIT, added post-§20.
+16. ~~Triage the `npm install` advisories~~ **Done** (§21) — 6 of 14 fixed
+    for real (a genuinely dead `jake` dependency pulled in via `ejs`,
+    fixed with a scoped `overrides` entry); the remaining 8 all trace to
+    one upstream package (`@eslint/eslintrc`, already on its latest
+    release) with no fix available yet — accepted as a documented,
+    low-risk, dev-tooling-only gap rather than forcing a break (confirmed
+    by testing: the naive global fix broke `eslint` outright).
 
 All planned v1 features are now built. Staying at `0.1.0` for now rather
 than bumping to `1.0.0` — deliberate, not an oversight (see §20). Remaining
 open items, none blocking further use: workflow execution budget at real
 scale (§7/§15, still only tested against a tiny local instance), the
-untriaged `npm install` advisories from §9, and whatever surfaces from
-actual use on a real instance rather than a local Docker one.
+still-open `@eslint/eslintrc` advisory chain from §21 (nothing to do but
+wait for an upstream release), and whatever surfaces from actual use on a
+real instance rather than a local Docker one.

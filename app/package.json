@@ -35,6 +35,9 @@
     "generate": "npx @jetbrains/create-youtrack-app",
     "g": "npm run generate --"
   },
+  "overrides": {
+    "ejs": "^6.0.1"
+  },
   "dependencies": {
     "@jetbrains/ring-ui-built": "^7.0.8",
     "@jetbrains/youtrack-apps-tools": "0.1.1",
