@@ -1,13 +1,4 @@
-import type { Issue } from '@jetbrains/youtrack-workflow-types/workflowTypeScriptStubs';
 
-/**
- * Extended Issue with app-specific extension properties
- */
-export interface ExtendedIssue extends Issue {
-  extensionProperties: {
-  customNote?: string;
-};
-}
 
 /**
  * Global storage extension properties for the app
@@ -21,7 +12,7 @@ export interface AppGlobalStorageExtensionProperties {
  * Extended types have extension properties, others are 'never'
  */
 export type ExtendedProperties = {
-  Issue: ExtendedIssue;
+  Issue: never;
   Project: never;
   Article: never;
   User: never;

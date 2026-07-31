@@ -3,12 +3,5 @@
   "type": "object",
   "title": "Attachment Insights Settings",
   "description": "Configuration for Attachment Insights",
-  "properties": {
-    "enableFeature": {
-      "type": "boolean",
-      "title": "Enable Feature",
-      "description": "Enable or disable the main feature",
-      "default": true
-    }
-  }
+  "properties": {}
 }

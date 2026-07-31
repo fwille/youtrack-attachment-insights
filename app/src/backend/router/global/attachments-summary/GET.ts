@@ -119,7 +119,19 @@ export type AttachmentsSummaryRes = {
 
 export default function handle(ctx: CtxGet<AttachmentsSummaryRes, AttachmentsSummaryReq, "global">): void {
   const project = ctx.request.getParameter('project');
-  const query = project ? `project: ${project}` : '';
+  // YouTrack project short names are alphanumeric (no spaces, punctuation,
+  // or query syntax), so this also acts as an allow-list: anything that
+  // doesn't match can't be a real project and is dropped rather than
+  // interpolated into a search query string. Without this, an arbitrary
+  // `project` value would be spliced into YQL unescaped — not a permission
+  // bypass (search() still scopes strictly to ctx.currentUser's own
+  // visibility either way), but it would let a caller inject arbitrary
+  // query fragments through what this endpoint documents as a plain
+  // project filter. Kept function-local, not module-scope — see the
+  // bundler-drops-top-level-const note at the top of this file.
+  const projectShortNamePattern = /^[A-Za-z][A-Za-z0-9]{0,23}$/;
+  const validProject = project && projectShortNamePattern.test(project) ? project : undefined;
+  const query = validProject ? `project: ${validProject}` : '';
 
   const issues = search(null, query, ctx.currentUser);
 

@@ -20,17 +20,13 @@ declare global {
    */
   type AppSettings = {
   
-    /** Enable or disable the main feature */
-    enableFeature?: boolean;
   };
   
   /**
    * Issue extension properties type from entity-extensions.json
    * Automatically accessible via issue.extensionProperties when using ExtendedIssue
    */
-  type IssueExtensionProperties = {
-      customNote?: string;
-    };
+  type IssueExtensionProperties = Record<string, never>;
   
   /**
    * Project extension properties type from entity-extensions.json

@@ -29,57 +29,14 @@ export const duplicateGroupSchema = z.object({
   attachments: z.array(attachmentRowSchema),
 });
 
-export const echoReqSchema = z.object({
-  message: z.string(),
-  metadata: z.record(z.string(), z.unknown()).optional(),
-});
-
-export const echoResSchema = z.object({
-  echo: z.string(),
-  receivedAt: z.string(),
-  metadata: z.record(z.string(), z.unknown()).optional(),
-});
-
-export const healthCheckResSchema = z.object({
-  status: z.union([z.literal("ok"), z.literal("error")]),
-  timestamp: z.string(),
-  version: z.string(),
-});
-
 export const historyPointSchema = z.object({
   date: z.string(),
   totalSize: z.number(),
   totalCount: z.number(),
 });
 
-export const issueDetailsReqSchema = z.object({
-  issueId: z.string(),
-});
-
-export const issueDetailsResSchema = z.object({
-  id: z.string(),
-  summary: z.string(),
-  customNote: z.string().optional(),
-  description: z.string().optional(),
-  reporter: z.string(),
-});
-
 export const permissionsSchema = z.object({
   isAdmin: z.boolean(),
-});
-
-export const projectDemoReqSchema = z.object({
-  projectId: z.string(),
-  message: z.string().optional(),
-});
-
-export const projectDemoResSchema = z.object({
-  projectInfo: z.object({
-    id: z.string(),
-    name: z.string(),
-    shortName: z.string(),
-    description: z.string().optional(),
-  }),
 });
 
 export const statsCacheSchema = z.object({
@@ -109,33 +66,6 @@ export const schema = {
       GET: {
         Req: attachmentsSummaryReqSchema,
         Res: attachmentsSummaryResSchema
-      }
-    },
-    demo: {
-      GET: {
-        Res: healthCheckResSchema
-      }
-    },
-    echo: {
-      POST: {
-        Req: echoReqSchema,
-        Res: echoResSchema
-      }
-    }
-  },
-  issue: {
-    details: {
-      GET: {
-        Req: issueDetailsReqSchema,
-        Res: issueDetailsResSchema
-      }
-    }
-  },
-  project: {
-    demo: {
-      GET: {
-        Req: projectDemoReqSchema,
-        Res: projectDemoResSchema
       }
     }
   }

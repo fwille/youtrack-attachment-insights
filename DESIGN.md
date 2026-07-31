@@ -1,14 +1,206 @@
 # YouTrack Attachment Insights — Design Doc
 
-Status: **draft / grilling in progress**
-Last updated: 2026-07-30
+Status: **v0.1.0 shipped — all planned v1 features built, pre-1.0 hardening in progress**
+Last updated: 2026-07-31
 
-## 1. Goal
+This doc has two parts. **Overview** (below) is the current-state reference —
+read this first to understand what the app is and why it's built the way it
+is. **[Appendix: Chronological Build Log](#appendix-chronological-build-log)**
+is the full build history, written up as it happened rather than after the
+fact — read it for the *why behind the why*: platform quirks discovered,
+approaches tried and abandoned, and the empirical tests behind each claim
+made in the Overview. Section numbers (`§N`) in both parts refer to the
+Appendix, and are stable — code comments and `README.md` link to them
+directly, so don't renumber existing sections when adding new ones.
+
+## Overview
+
+### What this is
+
+A YouTrack App that shows how much storage issue attachments are consuming,
+broken down by file type, searchable across every project on the instance
+from one place. Ships as a single widget (`MAIN_MENU_ITEM` — a central
+left-sidebar entry, not nested inside a project) plus a backend (HTTP
+handlers + one scheduled workflow rule).
+
+### Goals
+
+- Answer "what's eating our attachment storage" across the whole instance,
+  not one project at a time.
+- Work equally well as a small-instance on-demand scan and as a
+  large-instance dashboard that doesn't re-scan everything on every visit.
+- Never show a user data they couldn't already see through YouTrack itself.
+- Let people actually reclaim space: search, sort by cleanup-worthiness,
+  spot duplicates, delete in bulk with a confirmation step.
+
+### Non-goals
+
+- **Knowledge Base article attachments** — a separate REST subsystem from
+  issue attachments, out of scope for v1 (§3).
+- **Exhaustive cached-mode data.** Cached mode intentionally shows bounded
+  top-N slices (heaviest/stalest attachments, top duplicate groups), not a
+  complete inventory — see "Known limitations" below.
+- **Per-project caching.** The cache is instance-wide only; a project
+  filter always falls back to a live scan.
+
+### Architecture
+
+```
+Widget (React, sidebar widget: app.tsx)
+  │
+  ├─ host.fetchYouTrack ──▶ YouTrack REST API (issues/{id}/attachments)
+  │                          rides the viewer's own session
+  │                          (bulk delete, project-list dropdown)
+  │
+  └─ HTTP ──▶ Backend handlers (global scope: src/backend/router/global/*/GET|POST)
+                │
+                ├─ search() / entities (@jetbrains/youtrack-scripting-api)
+                │   scoped to ctx.currentUser — live-mode scans read here directly
+                │
+                └─ AppGlobalStorage.statsCache (extension property, JSON blob)
+                     ▲
+                     │ writes hourly
+                     │
+                   Scheduled workflow rule (src/backend/workflows/refresh-attachment-cache.ts)
+                   runs as YouTrack's system user, not any real viewer
+```
+
+Two data paths, picked automatically (or overridden manually) by the
+widget:
+
+- **Live**: widget calls `global/attachments-summary` (GET), which scans
+  matching issues server-side via the YouTrack scripting API's `search()`
+  — not the paginated public REST API (§12) — scoped to `ctx.currentUser`,
+  and returns fresh numbers every time.
+- **Cached**: the scheduled workflow rule (hourly, §15) runs the same scan
+  as the system user and writes aggregates + a 90-day history + bounded
+  top-N slices to `AppGlobalStorage.statsCache`. The widget reads that
+  instead of re-scanning. A manual "Refresh now" (`global/refresh-cache`,
+  POST) does the same computation on demand.
+
+Bulk delete (§17) is the one feature that bypasses this app's own backend
+entirely: the widget calls YouTrack's REST `DELETE` endpoint directly via
+`host.fetchYouTrack`, riding the viewing user's own session, because HTTP
+handlers in this framework only ever get read-only entity views (§17) —
+there's no way to delete through our own backend at all.
+
+### Key design decisions
+
+Summary table — see the linked Appendix section for the full reasoning,
+alternatives considered, and how each was verified.
+
+| Decision | Why | Detail |
+|---|---|---|
+| Widget lives at `MAIN_MENU_ITEM`, not a per-project tab | The point is a cross-project view; a project-scoped tab can't show that | §11 |
+| React + Ring UI + Vite, via the official Enhanced DX generator | Officially supported, ships typed backend routing + API client for free | §9 |
+| Backend scans via the scripting API's `search()`, not paginated REST | No bulk/instance-wide REST endpoint exists; server-side entity access has none of that limit | §12 |
+| Dual live/cached mode, auto-switches past 5,000 issues | Live mode doesn't scale to very large instances; cached mode's staleness is an acceptable tradeoff there | §3, §15 |
+| Cached-mode cache stores bounded top-N slices, not the full attachment list | 4 MiB hard cap per extension-property value, measured empirically | §14 |
+| Duplicate detection compares `base64Content` directly, not a hash | JVM-hosted runtime, no `crypto` module, and it's strictly more correct than hashing anyway | §15 |
+| Bulk delete goes straight to YouTrack's REST API from the frontend | HTTP handlers only get read-only entities — this is a hard platform boundary, not a workaround | §17 |
+| Cached mode gated admin-only, server-side, on both read and refresh | The scheduled job runs as YouTrack's unrestricted system user; the shared cache it writes could contain data beyond a given viewer's own permissions | §18 |
+| Bulk delete gated admin-only, UI-side only | Policy restriction (bigger blast radius than one manual delete), not a new security boundary — YouTrack's own per-issue permissions and native delete-consent prompt already gate the actual REST call | §19 |
+| Project attachment for the scheduled workflow is a required manual step | Confirmed empirically: a project added after install was not picked up automatically | §19 |
+| `project` filter param validated against an allow-list pattern before use | It was being spliced unescaped into a `search()` query string — not a permission bypass, but unvalidated input reaching a query interpreter | §21 |
+
+### API surface
+
+All backend endpoints are `"global"`-scoped HTTP handlers under
+`src/backend/router/global/`. None are project- or issue-scoped — see §16
+for why request fields must never be literally named `projectId`/`issueId`
+regardless of scope.
+
+| Endpoint | Method | Auth | Purpose |
+|---|---|---|---|
+| `global/attachments-summary` | GET | Any authenticated user; results scoped to `ctx.currentUser`'s own visibility | Live-mode scan. Optional `project` query param (validated short name), omitted = all projects. |
+| `global/stats-cache` | GET | Admin only (`ADMIN_READ_APP`) — others get an empty placeholder | Reads the shared cache blob. |
+| `global/refresh-cache` | POST | Admin only (`ADMIN_UPDATE_APP`) — others get an empty placeholder, no recompute | Recomputes and overwrites the shared cache. Also the manual "Refresh now" action. |
+| `global/permissions` | GET | Any authenticated user | Returns `{isAdmin: boolean}` so the frontend can gate cached-mode and bulk-delete UI without a round-trip through the other endpoints. |
+| *(workflow rule, not an HTTP endpoint)* `Issue.onSchedule`, hourly | — | Runs as YouTrack's system user | Same computation as `refresh-cache`, on a timer, throttled to at most once per 55 minutes via a staleness check. |
+
+**Cache data model** — `AppGlobalStorage.statsCache`, a single JSON string
+(4 MiB hard cap, §14):
+
+```
+{
+  computedAt: number, totalSize: number, totalCount: number, issueCount: number,
+  categories: [{category, count, totalSize}],
+  topHeaviest: AttachmentRow[],   // top 50 by size
+  topStalest: AttachmentRow[],    // top 50 by size × days-since-issue-updated
+  history: [{date, totalSize, totalCount}],  // 90-day rolling, one point/day
+  duplicates: [{size, count, wastedBytes, attachments: AttachmentRow[]}],  // top 20 groups
+}
+```
+
+### Security model
+
+- **Live mode is permission-scoped correctly by construction**: every scan
+  calls `search(null, query, ctx.currentUser)`, and YouTrack's own
+  `search()` API restricts results to what that user can see. No app-level
+  logic re-implements or could accidentally bypass this.
+- **Cached mode is scoped differently, deliberately**: the data in the
+  shared cache was gathered by YouTrack's system workflow user (which per
+  JetBrains' own docs has unrestricted permissions, non-configurable), not
+  any real viewer — so reading or refreshing it is gated to admin-level
+  users only, checked server-side via `User.hasPermission('ADMIN_READ_APP'
+  | 'ADMIN_UPDATE_APP')` on every request to both endpoints (§18). This is
+  a real security boundary: hiding the UI alone would not have stopped a
+  direct API call from a non-admin.
+- **Bulk delete relies on YouTrack's own permission model, not this app's**:
+  delete calls go straight to YouTrack's REST API using the viewing user's
+  own session (`host.fetchYouTrack`), so a user without delete rights on an
+  issue can't bulk-delete through this app either — the same as a manual
+  delete. On top of that, the feature is further restricted to admins at
+  the UI layer only (§19) as a matter of this app's own policy (bulk,
+  cross-project deletion is a bigger blast radius than one manual delete),
+  not because the underlying action was otherwise unsafe. YouTrack's own
+  native consent prompt for destructive `fetchYouTrack` calls (§17) is a
+  second, independent safety net under both of these.
+- **User-supplied input reaching a query interpreter is validated**: the
+  `project` filter on `attachments-summary` is checked against an
+  allow-list pattern before being folded into a `search()` query string
+  (§21) — it can never carry arbitrary query syntax, regardless of what a
+  caller sends.
+- **No credentials ship in the app bundle.** Deploy tokens live only in a
+  gitignored `.env`; the workflow rule's elevated access comes from the
+  platform (system user), not a stored secret (§15 — an alternative that
+  *would* have required shipping a token was considered and rejected for
+  exactly this reason).
+
+### Known limitations
+
+- **Cache is instance-wide, not per-project** — a project filter always
+  falls back to a live scan.
+- **Cached mode's lists are bounded, not exhaustive** — top 50
+  heaviest/stalest, top 20 duplicate groups. The live-mode table has no
+  such limit.
+- **Cached mode is admin-only** (§18) — non-admin users on very large
+  instances always pay the full live-scan cost; they never get the
+  instant cached load. A deliberate tradeoff, not an oversight.
+- **New projects need a manual re-attach** (§19) for the scheduled
+  workflow to ever fire for their issues — confirmed, not automatic. Live
+  mode is unaffected.
+- **Workflow execution budget at real scale is unverified** — tested
+  against a local instance with a handful of issues; runtime on an
+  instance with thousands of issues hasn't been measured.
+- **No LICENSE file yet** — tracked as a pre-1.0 gap, not yet resolved.
+
+---
+
+## Appendix: Chronological Build Log
+
+The rest of this document is the unedited build history: platform facts as
+they were discovered, decisions as they were made (including ones later
+superseded — left in rather than deleted, with a note pointing to whatever
+replaced them), and the empirical tests behind each one. The Overview above
+is the distilled current-state result of everything below.
+
+### 1. Goal
 
 A YouTrack App that shows how much storage is consumed by issue attachments,
 broken down by file type/category, and lets you search across attachments.
 
-## 2. Platform facts (from YouTrack REST API / Apps docs)
+### 2. Platform facts (from YouTrack REST API / Apps docs)
 
 - Attachment fields available: `name`, `size` (bytes), `mimeType`,
   `extension`, `author`, `created`/`updated`, `url`, `metaData` (image
@@ -28,7 +220,7 @@ broken down by file type/category, and lets you search across attachments.
   YouTrack (own scripting API, not REST) — used here for scheduled
   background computation.
 
-## 3. Decisions made so far
+### 3. Decisions made so far
 
 | Topic | Decision |
 |---|---|
@@ -42,7 +234,7 @@ broken down by file type/category, and lets you search across attachments.
 | Tech stack | ~~Vue 3 + TypeScript + Vite~~ **Superseded, see §9**: React 18 + Ring UI + Vite, via the official `@jetbrains/create-youtrack-app` generator (Enhanced DX/TypeScript mode) |
 | Project location | `~/projects/youtrack-attachment-insights` (WSL Ubuntu), git initialized |
 
-## 4. Platform facts, round 2 (storage / deployment / permissions)
+### 4. Platform facts, round 2 (storage / deployment / permissions)
 
 - **App storage options** (no documented size/quota limits found, needs
   live-testing to confirm practical ceilings):
@@ -68,12 +260,12 @@ broken down by file type/category, and lets you search across attachments.
   personal/internal tool — manual/CLI deploy is the path.
 - **Workflow script execution budget**: JetBrains docs don't publish hard
   numbers. Treat as **empirical** — validate against your actual
-  self-hosted instance during prototyping (§20 step 5) rather than assuming
+  self-hosted instance during prototyping (§21 step 5) rather than assuming
   numbers from docs. A defensive pattern (e.g. round-robin scheduling across
   projects rather than scanning everything on every run) is likely
   warranted regardless of the exact limit.
 
-## 5. Decisions, round 3 (search / delete / history)
+### 5. Decisions, round 3 (search / delete / history)
 
 | Topic | Decision |
 |---|---|
@@ -81,7 +273,7 @@ broken down by file type/category, and lets you search across attachments.
 | Bulk delete | **Kept in v1**, with dry-run preview (shows exactly what will be deleted) + explicit confirmation step before committing. |
 | Growth history retention | 90 days rolling, daily snapshots, oldest auto-pruned past 90 days. 7d/30d/90d toggle in UI. |
 
-## 6. Differentiating features (v1)
+### 6. Differentiating features (v1)
 
 Beyond the baseline dashboard/search/delete feature set, three additions,
 roughly in order of cost:
@@ -120,16 +312,16 @@ roughly in order of cost:
     clearly (e.g. duplicate tab disabled/greyed out with an explanation
     when in live mode).
 
-## 7. Still open (lower priority — resolve during implementation, not blocking scaffolding)
+### 7. Still open (lower priority — resolve during implementation, not blocking scaffolding)
 
 - **Cache storage mechanism**: extension properties (project entity) vs app
   global storage — needs live-testing against the actual self-hosted
   instance to confirm practical payload size limits before locking in the
   schema (see §4).
 - **Workflow script execution budget**: no hard numbers in docs; validate
-  empirically once prototyping against the real instance (§20 step 5).
+  empirically once prototyping against the real instance (§21 step 5).
 
-## 8. Visual direction (v1)
+### 8. Visual direction (v1)
 
 Starting point was a moodboard the user shared: dark, near-black cards,
 generous rounded corners, gradient-filled donut/area charts, vibrant
@@ -171,7 +363,7 @@ row (category bar chart | growth area chart with 7/30/90d filter pills) →
 searchable/filterable attachments table, previewing the staleness badge and
 per-uploader avatar features from §6.
 
-## 9. Scaffolding (done)
+### 9. Scaffolding (done)
 
 Ran the official generator, `@jetbrains/create-youtrack-app`, which turned
 out to use a different stack than originally planned in §3 — corrected
@@ -194,10 +386,14 @@ here rather than hand-rolling Vue tooling from scratch:
   PROJECT_SETTINGS ...` call added our real widget; the generator's
   default demo widget (`enhanced-dx`, `MAIN_MENU_ITEM`) was deleted
   (directory + manifest entry) since we only want the one widget.
-- Generator's example backend files: the `src/backend/router/*/demo`
-  HTTP-handler samples were left in place as harmless reference (never
-  invoked unless called). **The workflow/ai-tools/sla samples were not
-  harmless** — `vite.config.backend.ts`'s `youtrackBackendBundles([...])`
+- Generator's example backend files (`src/backend/router/*/demo`,
+  `global/echo`, `issue/details`) and the `enableFeature`
+  settings-schema placeholder / `customNote` extension property they used
+  were initially left in place as "harmless reference." They weren't
+  harmless enough to leave for a 1.0 release — removed in the §21
+  pre-release cleanup once nothing else in the app depended on them.
+  **The workflow/ai-tools/sla samples were not harmless even at the
+  time** — `vite.config.backend.ts`'s `youtrackBackendBundles([...])`
   auto-bundles *everything* under `src/backend/workflows/`, `ai-tools/`,
   and `sla/` into live, deployed workflow rules on upload. The sample
   `issue-state.ts` defines an `Issue.stateMachine` rule requiring a
@@ -240,7 +436,7 @@ resurface on a fresh machine if skipped):
 Verified: `npm run lint:fix` clean, `npm run build` succeeds end-to-end
 (backend bundle, frontend bundle, manifest validation all pass).
 
-## 10. Local YouTrack instance (done)
+### 10. Local YouTrack instance (done)
 
 Docker Compose set up at `local-youtrack/docker-compose.yml`, sibling to
 `app/`:
@@ -258,7 +454,7 @@ Docker Compose set up at `local-youtrack/docker-compose.yml`, sibling to
 - `app/.env`'s `YOUTRACK_HOST` updated to `http://localhost:8090` to match
   (`YOUTRACK_TOKEN` now a real local permanent token — see §12).
 
-## 11. Widget location: central sidebar, not project tab
+### 11. Widget location: central sidebar, not project tab
 
 After first hands-on use, decided the `PROJECT_SETTINGS` tab (§3/§9)
 wasn't the right home: the whole point is a cross-project view ("storage
@@ -281,7 +477,7 @@ can't show that without navigating into each project separately.
 - Rebuilt and re-uploaded; app now appears in the central sidebar rather
   than under any project's Settings.
 
-## 12. Live data-path prototype (done) — corrects §2's REST-only assumption
+### 12. Live data-path prototype (done) — corrects §2's REST-only assumption
 
 Built the first real backend endpoint and wired the widget to it, scoped
 strictly to "prove the data path end-to-end," not final UI. Surfaced a
@@ -341,7 +537,7 @@ Confirmed working end-to-end: widget in the central sidebar (§11) calls
 table — real numbers back from local Demo project (2 attachments, 1 issue,
 ~573 KB, both categorized as `images`).
 
-## 13. Live-mode dashboard (done)
+### 13. Live-mode dashboard (done)
 
 Built the real dashboard, replacing the raw-table prototype from §12, using
 the visual direction from §8 (dark/light tokens, categorical palette,
@@ -365,7 +561,7 @@ horizontal bar chart over donuts, monospace filenames):
   available space — `MAIN_MENU_ITEM` gives a full page, not a card, so the
   widget now fills it (`width: 100%` + padding, no max-width cap).
 
-## 14. Cache-limits probe (done) — locks in the §7 cache schema
+### 14. Cache-limits probe (done) — locks in the §7 cache schema
 
 Tested the two open unknowns from §7 empirically rather than guessing from
 docs (which don't publish either number):
@@ -401,7 +597,7 @@ searchable table either stays live in cached-mode-with-a-custom-query
 (scoped, bounded results) or the per-project-scan re-runs on demand rather
 than being fully pre-cached — exact split to be decided when building §15.
 
-## 15. Cached mode (done)
+### 15. Cached mode (done)
 
 Built the scheduled workflow + manual refresh + frontend integration, using
 the bounded-slice schema locked in at §14.
@@ -508,7 +704,7 @@ correctly) while the third, differently-sized attachment was correctly
 left out. Response bounded to the top 20 groups by `wastedBytes`. Left the
 test duplicate attachment on Demo project as a visible example in the UI.
 
-## 16. Real bug found by actual use: `projectId` is a magic field name
+### 16. Real bug found by actual use: `projectId` is a magic field name
 
 User-reported: switching the project filter dropdown to "Demo project" in
 the browser showed "Error: Unknown error." Every prior test of the project
@@ -537,7 +733,7 @@ frontend's call site. Verified via curl with the new parameter name.
 or `issueId` unless the handler is genuinely scoped to that entity — the
 API client's magic routing isn't optional or configurable per-call.
 
-## 17. Bulk delete (done) — a platform constraint that changed the design
+### 17. Bulk delete (done) — a platform constraint that changed the design
 
 Started by trying the obvious approach: a backend HTTP handler that finds
 the attachment via the scripting API (`Issue.findById(...)`) and removes
@@ -608,7 +804,7 @@ Scoped to the main attachments table only for v1; the duplicates panel
 doesn't get its own delete-this-copy action yet (a natural fast-follow,
 not built here).
 
-## 18. Permission scoping fix + workflow-activation clarification (done)
+### 18. Permission scoping fix + workflow-activation clarification (done)
 
 Prompted by a direct question: does the app actually respect the viewing
 user's own YouTrack permissions everywhere, and is the cache-refresh
@@ -699,7 +895,7 @@ post-install check (README → "Installing" → step 2, and a new
 "Turning on cached mode" callout) instead of promising automatic behavior
 that couldn't be verified.
 
-## 19. Workflow-activation confirmed manual + bulk delete gated admin-only (done)
+### 19. Workflow-activation confirmed manual + bulk delete gated admin-only (done)
 
 Two follow-ups to §18, both prompted directly: settle the "is project
 attachment automatic" question definitively instead of leaving it
@@ -784,7 +980,91 @@ being newly introduced) — meaningfully different from §18, where hiding
 the button without a backend check would have left a real, exploitable
 data-exposure gap.
 
-## 20. Next steps
+### 20. Pre-1.0 hardening pass: security review, dead-code cleanup, doc restructure (done)
+
+Prompted directly, four asks together: restructure this doc toward
+best-practice conventions, do a security review of the code, check for
+stale/unused code, and assess what else is worth doing before a 1.0
+release. The doc restructure is this file itself (an Overview added above,
+this chronological log demoted to an appendix under it — same section
+numbers, so nothing that links to `§N` needed to change). The rest:
+
+**Security review — one real finding, fixed.** `global/attachments-summary`
+built its search query as `` `project: ${project}` ``, splicing the raw
+`project` request parameter into a YQL string with no validation. Not a
+permission bypass — `search()` still scopes strictly to `ctx.currentUser`'s
+own visibility regardless of query content, so a malicious value couldn't
+expose data the caller wasn't already allowed to see — but it's unvalidated
+input reaching a query interpreter through what the endpoint documents as
+a plain project-short-name filter, which could produce unintended query
+semantics or an uncaught parse exception. **Fix**: validate `project`
+against `/^[A-Za-z][A-Za-z0-9]{0,23}$/` (YouTrack project short names are
+alphanumeric, matching real ones) before it's used; anything else is
+treated as no filter. Kept function-local per the standing bundler
+constraint (§12), not module-scope. Verified the legitimate path still
+works via Playwright (`Second Project` filter still returns the right 1
+attachment / 31 B).
+
+Also hardened, lower severity: `stats-cache/GET.ts`'s
+`JSON.parse(raw) as StatsCache` had no `try/catch`, unlike the equivalent
+parse in the workflow script and in `refresh-cache/POST.ts`'s history read
+— a corrupted cache blob would have thrown an unhandled exception instead
+of falling back to the same "nothing cached yet" placeholder used when
+`raw` is absent. Now it does.
+
+Reviewed and found acceptable as-is: all frontend rendering goes through
+JSX text interpolation (no `dangerouslySetInnerHTML` anywhere, so
+attachment names/authors can't carry XSS regardless of what a user names a
+file); no secrets anywhere in the repository or its git history (`app/.env`
+has always been gitignored, verified by searching all history, not just
+the current tree); the admin-permission checks added in §18/§19 fail
+closed (an exception calling `hasPermission` — e.g. if the method were ever
+unavailable — aborts the handler before any `response.json()` call, rather
+than defaulting to "allow").
+
+**Stale/unused code — all generator scaffolding, never part of this app's
+actual design, removed:**
+- Four example backend endpoints nobody called:
+  `router/project/demo/GET.ts`, `router/global/echo/POST.ts`,
+  `router/global/demo/GET.ts` (which also hardcoded a stale
+  `version: '1.0.0'` in its response — never true, and doubly wrong now),
+  `router/issue/details/GET.ts`. Removing them also shrank the built
+  `dist/global.js` bundle and dropped two now-pointless per-scope bundles
+  (`dist/project.js`, `dist/issue.js`) entirely.
+- `customNote`, an `Issue` extension property that existed only to feed
+  the deleted `issue/details` example — removed from
+  `entity-extensions.json` along with it.
+- `enableFeature`, a placeholder app setting in `settings.json` that
+  nothing ever read (`AppSettings.enableFeature` had zero references
+  outside its own generated type) — removed.
+- Four unused exports in `src/common/utils/logger.ts`
+  (`createComponentLogger`, `createHookLogger`, `createBackendLogger`, the
+  default `logger` instance, and the `ContextualLogger` type) — only
+  `createApiLogger` is actually wired in (`src/api/index.ts`). Trimmed to
+  just what's used.
+- `manifest.json`'s `vendor.url` was still the generator's
+  `https://example.com` placeholder — pointed at the real repo instead.
+- `app/.env.example`'s `YOUTRACK_HOST` used port `8088`; every real
+  instruction in `README.md` and `local-youtrack/docker-compose.yml` uses
+  `8090` — fixed to match, so copy-pasting the example doesn't silently
+  point at the wrong port.
+
+Verified the cleanup didn't break anything: full rebuild + lint clean,
+`youtrack-app validate dist` passed, and a real end-to-end Playwright pass
+against the local instance (widget loads, project filter still works with
+the newly-validated `project` param, Administration → Apps → Attachment
+Insights → Settings tab still renders with no orphaned-setting error).
+
+**What's still open before a real 1.0.0** — handed to the user rather than
+guessed at, since each involves a judgment call this doc shouldn't make
+unilaterally: no `LICENSE` file exists anywhere in the repo (matters more
+now that built zips are distributed via GitHub Releases); whether `0.1.0`
+→ `1.0.0` should happen now or after more real-instance usage; the
+still-unverified workflow-execution-budget-at-scale question (§7/§15,
+long-standing, not new); and the 14 `npm install` advisories noted but
+never triaged back in §9.
+
+### 21. Next steps
 
 1. ~~Complete first-run setup~~ **Done**.
 2. ~~Create a test project~~ **Done** — "Demo project."
@@ -820,10 +1100,13 @@ data-exposure gap.
     `global/permissions` endpoint exposes the viewer's admin status to the
     frontend, which now hides selection checkboxes, the selection bar,
     and the delete-confirm panel entirely for non-admins.
+14. ~~Pre-1.0 hardening pass~~ **Done** (§20) — security review (one real
+    finding, fixed), dead generator-scaffold code removed, this doc
+    restructured.
 
-All planned v1 features are now built. Remaining open items, none
-blocking: workflow execution budget at real scale (§7/§15, still only
-tested against a tiny local instance), CI (added post-v0.1.0 — see the
-GitHub Actions workflow, not covered in this doc since it's
-infrastructure rather than app design), and whatever surfaces from actual
-use on a real instance rather than a local Docker one.
+All planned v1 features are now built. Remaining open items before a real
+1.0.0, none blocking further use: no `LICENSE` file yet, `0.1.0` → `1.0.0`
+version-bump timing, workflow execution budget at real scale (§7/§15,
+still only tested against a tiny local instance), the untriaged `npm
+install` advisories from §9, and whatever surfaces from actual use on a
+real instance rather than a local Docker one.

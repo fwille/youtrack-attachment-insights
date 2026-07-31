@@ -101,21 +101,9 @@ class Logger {
   }
 }
 
-// Create loggers for different modules
+// Only the API-client logger is actually used (wired into createApi() in
+// src/api/index.ts). The generator scaffolds a logger per layer
+// (UI/hooks/backend); trimmed the unused ones rather than keep dead exports
+// around for a "just in case" that never happened.
 export const createApiLogger = (component: string) =>
   new Logger('API', { module: 'API', component });
-
-export const createComponentLogger = (component: string) =>
-  new Logger('UI', { module: 'UI', component });
-
-export const createHookLogger = (hook: string) =>
-  new Logger('HOOKS', { module: 'HOOKS', component: hook });
-
-export const createBackendLogger = (module: string) =>
-  new Logger('BACKEND', { module: 'BACKEND', component: module });
-
-// Default logger instance
-export const logger = new Logger('APP');
-
-// Export types
-export type { Logger as ContextualLogger };

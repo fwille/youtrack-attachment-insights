@@ -67,15 +67,23 @@ export default function handle(ctx: CtxGet<StatsCache, Record<string, never>, "g
     .hasPermission('ADMIN_READ_APP');
   const raw = isAdmin ? ctx.globalStorage.extensionProperties.statsCache : undefined;
 
+  const empty: StatsCache = {
+    computedAt: 0, totalSize: 0, totalCount: 0, issueCount: 0,
+    categories: [], topHeaviest: [], topStalest: [], history: [], duplicates: [],
+  };
+
   if (!raw) {
-    ctx.response.json({
-      computedAt: 0, totalSize: 0, totalCount: 0, issueCount: 0,
-      categories: [], topHeaviest: [], topStalest: [], history: [], duplicates: [],
-    });
+    ctx.response.json(empty);
     return;
   }
 
-  ctx.response.json(JSON.parse(raw) as StatsCache);
+  try {
+    ctx.response.json(JSON.parse(raw) as StatsCache);
+  } catch {
+    // Malformed cache blob — fail back to the same "nothing to show yet"
+    // shape rather than a 500, consistent with the !raw branch above.
+    ctx.response.json(empty);
+  }
 }
 
 export type Handle = typeof handle;
