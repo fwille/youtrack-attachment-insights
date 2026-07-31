@@ -227,13 +227,111 @@ function filterRows(attachments: AttachmentRow[], search: string, categoryFilter
   return list;
 }
 
+function rowKey(row: AttachmentRow): string {
+  return `${row.issueId}|${row.name}|${row.created}`;
+}
+
+type RemoteAttachment = {id: string; name: string; created: number};
+
+type DeleteOutcome = {
+  succeeded: AttachmentRow[];
+  failed: Array<{row: AttachmentRow; reason: string}>;
+};
+
+// Deletion has to happen client-side via the REST API using the viewing
+// user's own session (host.fetchYouTrack), not through our backend: HTTP
+// handlers only get read-only entity views (confirmed empirically — see
+// DESIGN.md — issue.attachments.delete() throws "Unknown identifier:
+// remove" even in an issue-scoped handler). This is arguably the more
+// correct permission model anyway: a user without delete rights on an
+// issue can't bulk-delete through this app either, since it rides their
+// own session rather than an elevated app-level credential.
+async function deleteAttachments(selected: AttachmentRow[]): Promise<DeleteOutcome> {
+  const succeeded: AttachmentRow[] = [];
+  const failed: Array<{row: AttachmentRow; reason: string}> = [];
+
+  const byIssue = new Map<string, AttachmentRow[]>();
+  selected.forEach((row) => {
+    const list = byIssue.get(row.issueId) ?? [];
+    list.push(row);
+    byIssue.set(row.issueId, list);
+  });
+
+  for (const [issueId, rowsForIssue] of byIssue) {
+    let remote: RemoteAttachment[];
+    try {
+      remote = await host.fetchYouTrack(
+        `issues/${issueId}/attachments?fields=id,name,created`,
+        {method: 'GET'},
+      ) as RemoteAttachment[];
+    } catch {
+      rowsForIssue.forEach((row) => failed.push({row, reason: 'Could not list attachments on this issue'}));
+      continue;
+    }
+
+    for (const row of rowsForIssue) {
+      const match = remote.find((r) => r.name === row.name && r.created === row.created);
+      if (!match) {
+        failed.push({row, reason: 'Not found (already deleted?)'});
+        continue;
+      }
+      try {
+        await host.fetchYouTrack(`issues/${issueId}/attachments/${match.id}`, {method: 'DELETE'});
+        succeeded.push(row);
+      } catch {
+        failed.push({row, reason: 'Delete request failed'});
+      }
+    }
+  }
+
+  return {succeeded, failed};
+}
+
+const DeleteConfirmPanel: React.FunctionComponent<{
+  rows: AttachmentRow[];
+  deleting: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}> = ({rows, deleting, onCancel, onConfirm}) => {
+  const totalSize = rows.reduce((sum, r) => sum + r.size, 0);
+
+  return (
+    <div className="ai-confirm-panel">
+      <div className="ai-confirm-head">
+        <strong>Delete {rows.length} attachment{rows.length === 1 ? '' : 's'}?</strong>
+        <span className="ai-muted">{formatBytes(totalSize)} total — this cannot be undone.</span>
+      </div>
+      <ul className="ai-confirm-list">
+        {rows.map((row) => (
+          <li key={rowKey(row)}>
+            <span className="ai-file-name">{row.name}</span> — {row.issueId} · {formatBytes(row.size)}
+          </li>
+        ))}
+      </ul>
+      <div className="ai-confirm-actions">
+        <button type="button" className="ai-pill" onClick={onCancel} disabled={deleting}>
+          Cancel
+        </button>
+        <button type="button" className="ai-btn-danger" onClick={onConfirm} disabled={deleting}>
+          {deleting ? 'Deleting…' : `Delete ${rows.length} attachment${rows.length === 1 ? '' : 's'}`}
+        </button>
+      </div>
+    </div>
+  );
+};
+
 const AttachmentsTable: React.FunctionComponent<{
   categories: CategoryTotal[];
   attachments: AttachmentRow[];
-}> = ({categories, attachments}) => {
+  onDataChanged: () => void;
+}> = ({categories, attachments, onDataChanged}) => {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>('size');
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [result, setResult] = useState<string | null>(null);
 
   const rows = useMemo(() => {
     const filtered = filterRows(attachments, search, categoryFilter);
@@ -245,6 +343,50 @@ const AttachmentsTable: React.FunctionComponent<{
     sortRows(scored, sortKey);
     return scored;
   }, [attachments, search, categoryFilter, sortKey]);
+
+  const toggleRow = (key: string) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  };
+
+  const toggleAllVisible = () => {
+    const visibleKeys = rows.map(rowKey);
+    const allSelected = visibleKeys.length > 0 && visibleKeys.every((k) => selected.has(k));
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allSelected) {
+        visibleKeys.forEach((k) => next.delete(k));
+      } else {
+        visibleKeys.forEach((k) => next.add(k));
+      }
+      return next;
+    });
+  };
+
+  const selectedRows = attachments.filter((a) => selected.has(rowKey(a)));
+
+  const runDelete = async () => {
+    setDeleting(true);
+    const outcome = await deleteAttachments(selectedRows);
+    setDeleting(false);
+    setConfirming(false);
+    setSelected(new Set());
+    const parts = [`Deleted ${outcome.succeeded.length}`];
+    if (outcome.failed.length > 0) {
+      parts.push(`${outcome.failed.length} failed`);
+    }
+    setResult(parts.join(', '));
+    if (outcome.succeeded.length > 0) {
+      onDataChanged();
+    }
+  };
 
   return (
     <div className="ai-card ai-table-card">
@@ -287,12 +429,52 @@ const AttachmentsTable: React.FunctionComponent<{
         ))}
       </div>
 
+      {selected.size > 0 && (
+        <div className="ai-selection-bar">
+          <span>{selected.size} selected</span>
+          <div className="ai-selection-actions">
+            <button type="button" className="ai-pill" onClick={() => setSelected(new Set())}>
+              Clear
+            </button>
+            <button type="button" className="ai-btn-danger" onClick={() => setConfirming(true)}>
+              Delete selected…
+            </button>
+          </div>
+        </div>
+      )}
+
+      {confirming && (
+        <DeleteConfirmPanel
+          rows={selectedRows}
+          deleting={deleting}
+          onCancel={() => setConfirming(false)}
+          onConfirm={runDelete}
+        />
+      )}
+
+      {result && !confirming && (
+        <div className="ai-muted" style={{marginBottom: '8px'}}>
+          {result}{' '}
+          <button type="button" className="ai-issue-link" style={{border: 'none', background: 'none'}} onClick={() => setResult(null)}>
+            dismiss
+          </button>
+        </div>
+      )}
+
       {rows.length === 0 ? (
         <div className="ai-empty">No attachments match.</div>
       ) : (
         <table className="ai-table">
           <thead>
             <tr>
+              <th className="ai-select-col">
+                <input
+                  type="checkbox"
+                  checked={rows.length > 0 && rows.every((r) => selected.has(rowKey(r)))}
+                  onChange={toggleAllVisible}
+                  aria-label="Select all visible"
+                />
+              </th>
               <th>File</th>
               <th>Issue</th>
               <th>Uploader</th>
@@ -301,32 +483,43 @@ const AttachmentsTable: React.FunctionComponent<{
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
-              <tr key={`${row.issueId}-${row.name}-${row.created}`}>
-                <td>
-                  <div className="ai-file-cell">
-                    <span className="ai-swatch" style={{background: categoryVar(row.category)}}/>
-                    <div>
-                      <div className="ai-file-name">{row.name}</div>
-                      <div className="ai-muted">
-                        {(CATEGORY_LABELS[row.category] ?? row.category)} · {formatBytes(row.size)}
+            {rows.map((row) => {
+              const key = rowKey(row);
+              return (
+                <tr key={key}>
+                  <td className="ai-select-col">
+                    <input
+                      type="checkbox"
+                      checked={selected.has(key)}
+                      onChange={() => toggleRow(key)}
+                      aria-label={`Select ${row.name}`}
+                    />
+                  </td>
+                  <td>
+                    <div className="ai-file-cell">
+                      <span className="ai-swatch" style={{background: categoryVar(row.category)}}/>
+                      <div>
+                        <div className="ai-file-name">{row.name}</div>
+                        <div className="ai-muted">
+                          {(CATEGORY_LABELS[row.category] ?? row.category)} · {formatBytes(row.size)}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                </td>
-                <td>
-                  <a className="ai-issue-link" href={row.issueUrl} target="_blank" rel="noopener noreferrer">
-                    {row.issueId}
-                  </a>
-                  {row.staleDays > STALE_THRESHOLD_DAYS && (
-                    <div className="ai-stale-badge">Stale · {row.staleDays}d</div>
-                  )}
-                </td>
-                <td>{row.author}</td>
-                <td className="ai-num">{formatBytes(row.size)}</td>
-                <td className="ai-muted">{formatDate(row.created)}</td>
-              </tr>
-            ))}
+                  </td>
+                  <td>
+                    <a className="ai-issue-link" href={row.issueUrl} target="_blank" rel="noopener noreferrer">
+                      {row.issueId}
+                    </a>
+                    {row.staleDays > STALE_THRESHOLD_DAYS && (
+                      <div className="ai-stale-badge">Stale · {row.staleDays}d</div>
+                    )}
+                  </td>
+                  <td>{row.author}</td>
+                  <td className="ai-num">{formatBytes(row.size)}</td>
+                  <td className="ai-muted">{formatDate(row.created)}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}
@@ -578,6 +771,7 @@ const AppComponent: React.FunctionComponent = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [modeOverride, setModeOverride] = useState<ModeOverride>('auto');
+  const [refreshToken, setRefreshToken] = useState(0);
 
   useEffect(() => {
     host.fetchYouTrack('admin/projects?fields=id,name,shortName', {method: 'GET'})
@@ -605,7 +799,7 @@ const AppComponent: React.FunctionComponent = () => {
       .then(setData)
       .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Unknown error'))
       .finally(() => setLoading(false));
-  }, [projectId, effectiveMode]);
+  }, [projectId, effectiveMode, refreshToken]);
 
   const refreshCache = () => {
     setRefreshing(true);
@@ -613,6 +807,13 @@ const AppComponent: React.FunctionComponent = () => {
       .then(setCache)
       .catch(() => undefined)
       .finally(() => setRefreshing(false));
+  };
+
+  const handleDataChanged = () => {
+    setRefreshToken((t) => t + 1);
+    if (effectiveMode === 'cached') {
+      refreshCache();
+    }
   };
 
   const display = useMemo(
@@ -660,7 +861,11 @@ const AppComponent: React.FunctionComponent = () => {
         cachedNote={effectiveMode === 'cached'}
       />
 
-      <AttachmentsTable categories={display.categories} attachments={display.attachments}/>
+      <AttachmentsTable
+        categories={display.categories}
+        attachments={display.attachments}
+        onDataChanged={handleDataChanged}
+      />
     </div>
   );
 };

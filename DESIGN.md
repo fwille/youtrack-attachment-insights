@@ -68,7 +68,7 @@ broken down by file type/category, and lets you search across attachments.
   personal/internal tool — manual/CLI deploy is the path.
 - **Workflow script execution budget**: JetBrains docs don't publish hard
   numbers. Treat as **empirical** — validate against your actual
-  self-hosted instance during prototyping (§17 step 5) rather than assuming
+  self-hosted instance during prototyping (§18 step 5) rather than assuming
   numbers from docs. A defensive pattern (e.g. round-robin scheduling across
   projects rather than scanning everything on every run) is likely
   warranted regardless of the exact limit.
@@ -127,7 +127,7 @@ roughly in order of cost:
   instance to confirm practical payload size limits before locking in the
   schema (see §4).
 - **Workflow script execution budget**: no hard numbers in docs; validate
-  empirically once prototyping against the real instance (§17 step 5).
+  empirically once prototyping against the real instance (§18 step 5).
 
 ## 8. Visual direction (v1)
 
@@ -537,7 +537,78 @@ frontend's call site. Verified via curl with the new parameter name.
 or `issueId` unless the handler is genuinely scoped to that entity — the
 API client's magic routing isn't optional or configurable per-call.
 
-## 17. Next steps
+## 17. Bulk delete (done) — a platform constraint that changed the design
+
+Started by trying the obvious approach: a backend HTTP handler that finds
+the attachment via the scripting API (`Issue.findById(...)`) and removes
+it from `issue.attachments` (a `Set<IssueAttachment>`, which exposes a
+generic `.delete(element)` per the `Set<T>` interface — same collection
+type used everywhere else in this codebase). Tested against a disposable
+attachment before touching anything real, per the pattern all session:
+
+```
+{"error": "...invokeMember (remove) on jetbrains.youtrack.scripts.wrappers.
+ImmutableIterableWrapper@... failed due to: Unknown identifier: remove"}
+```
+
+**Real constraint, not a fluke**: entities fetched inside an HTTP handler
+are read-only, full stop. Tested the obvious follow-up hypothesis too —
+that an *issue-scoped* handler (`ctx.issue`, provided directly by the
+framework rather than looked up via `Issue.findById`) might carry a real
+edit transaction the way a workflow rule's triggering entity does. Same
+error. So this isn't about global vs. issue scope; it's that HTTP
+handlers, regardless of scope, never get a mutable entity — only workflow
+rules (which fire in response to an actual edit and commit as part of
+that transaction) do. Genuinely different from every other backend
+capability discovered this session (`ctx.globalStorage`, `IssueAttachment.content`,
+the `AppGlobalStorage` entityType) — those were all *undocumented but
+real*; this is a *hard boundary* the types just don't bother stating.
+
+**Fix, and arguably the more correct design anyway**: skip the backend
+entirely. Delete via the plain REST API
+(`DELETE /api/issues/{issueId}/attachments/{id}`), called directly from
+the frontend with `host.fetchYouTrack` — the same helper already used for
+the project-filter dropdown. This rides the *viewing user's own YouTrack
+session*, not an app-level credential, so YouTrack's own permission model
+applies exactly as it would for a manual delete: a user without delete
+rights on an issue can't bulk-delete through this app either. Confirmed
+via a real REST `DELETE` call against a disposable test attachment before
+building any UI around it (file removed, the other two on that issue
+untouched).
+
+One field mismatch to route around: the REST API's attachment `id` (e.g.
+`"12-2"`) isn't the same identifier the scripting-api entities expose
+(which don't cleanly expose a REST-shaped id at all), so `AttachmentRow`
+can't carry a ready-to-use id from the backend scan. The frontend resolves
+it at delete time instead: group selected rows by issue, fetch
+`issues/{issueId}/attachments?fields=id,name,created` once per issue,
+match by `name`+`created`, then `DELETE` each match.
+
+**Unexpected bonus discovered during testing**: YouTrack itself gates
+outbound `DELETE` calls apps make via `fetchYouTrack` behind its own
+native consent prompt ("...attempting to make a DELETE request to the
+'issues' endpoint, which can result in undesired data loss... Allow once
+/ Allow and don't ask again / Deny request") — a platform-level safety
+net that exists independently of our own dry-run confirmation panel.
+Two layers of confirmation before anything destructive happens, only one
+of which we built ourselves.
+
+**UI**: checkbox per row + "select all visible," a selection bar
+("N selected · Clear · Delete selected…"), then a dry-run panel listing
+every file/issue/size that will be deleted with an explicit danger-styled
+confirm button. On success, triggers a full data refresh (live re-fetch,
+or cache recompute if in cached mode) so the dashboard reflects the
+deletion immediately rather than until the next hourly cache cycle.
+Verified with a full real run: uploaded a disposable test attachment,
+selected it, confirmed, clicked through YouTrack's own consent prompt,
+and watched total storage/attachment count drop and the file disappear
+from a filtered search — not just that the button didn't error.
+
+Scoped to the main attachments table only for v1; the duplicates panel
+doesn't get its own delete-this-copy action yet (a natural fast-follow,
+not built here).
+
+## 18. Next steps
 
 1. ~~Complete first-run setup~~ **Done**.
 2. ~~Create a test project~~ **Done** — "Demo project."
@@ -556,10 +627,14 @@ API client's magic routing isn't optional or configurable per-call.
 9. ~~Duplicate detection~~ **Done** (§15) — content comparison (not a real
    hash — see §15 for why), two-phase cost bound, verified against a real
    uploaded duplicate.
-10. **Deliberately held off**: bulk delete (dry-run + confirm, §5). The one
-    planned v1 feature not built — every other feature so far is
-    read-only; this is the first genuinely destructive one (removes real
-    attachments from real issues), so paused here rather than building it
-    into the same momentum as everything else. Still needs: a way to
-    select attachments across the table/duplicates panel, a preview step
-    showing exactly what will be deleted, then the actual delete call.
+10. ~~Bulk delete~~ **Done** (§17) — selection checkboxes, dry-run
+    confirmation, then a real delete, implemented entirely client-side via
+    the REST API after discovering the backend can't mutate entities at
+    all (§17).
+
+All planned v1 features are now built. Remaining open items, none
+blocking: workflow execution budget at real scale (§7/§15, still only
+tested against a tiny local instance), CI (added post-v0.1.0 — see the
+GitHub Actions workflow, not covered in this doc since it's
+infrastructure rather than app design), and whatever surfaces from actual
+use on a real instance rather than a local Docker one.
