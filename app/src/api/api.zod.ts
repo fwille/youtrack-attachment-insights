@@ -64,6 +64,10 @@ export const issueDetailsResSchema = z.object({
   reporter: z.string(),
 });
 
+export const permissionsSchema = z.object({
+  isAdmin: z.boolean(),
+});
+
 export const projectDemoReqSchema = z.object({
   projectId: z.string(),
   message: z.string().optional(),

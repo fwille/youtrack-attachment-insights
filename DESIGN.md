@@ -68,7 +68,7 @@ broken down by file type/category, and lets you search across attachments.
   personal/internal tool — manual/CLI deploy is the path.
 - **Workflow script execution budget**: JetBrains docs don't publish hard
   numbers. Treat as **empirical** — validate against your actual
-  self-hosted instance during prototyping (§19 step 5) rather than assuming
+  self-hosted instance during prototyping (§20 step 5) rather than assuming
   numbers from docs. A defensive pattern (e.g. round-robin scheduling across
   projects rather than scanning everything on every run) is likely
   warranted regardless of the exact limit.
@@ -127,7 +127,7 @@ roughly in order of cost:
   instance to confirm practical payload size limits before locking in the
   schema (see §4).
 - **Workflow script execution budget**: no hard numbers in docs; validate
-  empirically once prototyping against the real instance (§19 step 5).
+  empirically once prototyping against the real instance (§20 step 5).
 
 ## 8. Visual direction (v1)
 
@@ -699,7 +699,92 @@ post-install check (README → "Installing" → step 2, and a new
 "Turning on cached mode" callout) instead of promising automatic behavior
 that couldn't be verified.
 
-## 19. Next steps
+## 19. Workflow-activation confirmed manual + bulk delete gated admin-only (done)
+
+Two follow-ups to §18, both prompted directly: settle the "is project
+attachment automatic" question definitively instead of leaving it
+hedged, and extend admin-only gating to bulk delete.
+
+**Workflow activation — now confirmed, not just suspected.** §18's finding
+was inconclusive because the local instance only ever had one project, so
+"Projects 1" was consistent with either "attached automatically" or
+"attached incidentally during testing." Resolved by creating a genuinely
+new, never-touched-by-the-app project on the same instance after install
+(`POST /api/admin/projects`, a `SECOND` project), adding an issue and a
+real attachment to it, then checking the app's **Projects** tab again:
+still showed **"Projects 1"** — just Demo project — with Second Project
+completely absent, despite having live issues and attachments of its own.
+Confirms project attachment is **not** automatic. The fix a real admin
+needs to take: **Administration → Apps → Attachment Insights → Projects
+tab → Manage projects** — a dialog listing every project on the instance
+as a checkbox, plus a "Select all projects" shortcut — check the ones
+cached mode should cover, **Save**. Verified the full loop: attached
+Second Project this way, tab count updated to "Projects 2" immediately,
+UI confirmed with a "Successfully updated usages" toast. README updated
+to state this as a confirmed requirement rather than a hedge (Installing
+step 3, Known limitations).
+
+Worth noting what this setting does *not* affect: `search(null, '', user)`
+in both live mode and manual refresh scans every project the calling user
+can see, completely independent of which projects the app is attached to.
+Project attachment only gates whether `Issue.onSchedule`'s trigger ever
+fires for a given project's issue events (per JetBrains docs, referenced
+in §18) — it's purely about waking up the *scheduled* job, not about scan
+scope. A project left unattached still shows up correctly in live mode
+and in a manual refresh; it just won't contribute a wakeup to the hourly
+cron-driven cache recompute (whether the *existing* cache still reflects
+its data if some other attached project's issue happens to trigger a
+recompute in the same hour is a separate, unverified question — the
+recompute itself always scans everything once triggered, so in practice a
+stale-but-present cache entry for an unattached project's data probably
+still updates opportunistically; not worth over-specifying without
+testing it directly).
+
+**Bulk delete, now admin-only too.** Bulk delete (§17) was deliberately
+built to ride the viewing user's own YouTrack session — REST `DELETE`
+calls via `host.fetchYouTrack`, so YouTrack's own per-issue permission
+model already applies. That's still true and still the right foundation.
+The new ask was an *additional*, coarser restriction on top: only
+admin-level users get to use the bulk-delete feature *at all*, regardless
+of whether they'd technically have delete rights on some issue — since
+this tool can select and delete across every project on the instance in
+one action, that's a meaningfully bigger blast radius than a single
+manual delete, and worth treating as an elevated capability in its own
+right rather than inheriting scope from whatever permissions the viewer
+happens to hold.
+
+Cached mode's admin gate (§18) had a free ride on the frontend: hiding it
+required no new UI-state, because `cacheAvailable` already collapsed to
+"nothing to show" for non-admins once the backend started withholding
+cache data. Bulk delete has no equivalent signal to piggyback on — its
+delete calls go straight to YouTrack's core REST API, never through this
+app's own backend, so there's nothing backend-side to gate. Needed an
+explicit, dedicated way for the frontend to learn the viewer's admin
+status: a new minimal endpoint, `global/permissions` (GET), returning
+`{isAdmin: boolean}` via the same `ctx.currentUser.hasPermission
+('ADMIN_READ_APP')` check introduced in §18. `AppComponent` fetches it
+once on mount (alongside the existing unconditional project-list and
+stats-cache fetches) and threads `isAdmin` down to `AttachmentsTable`,
+which now hides the selection checkboxes (header + per-row), the
+selection bar, and the confirm-and-delete panel entirely when `false` —
+same "hide, don't disable" pattern as the cached-mode toggle. Defaults to
+`false` until the fetch resolves, so there's no flash of delete
+affordances before the permission check lands.
+
+Deliberately **not** layering a server-side block on the delete calls
+themselves, unlike stats-cache/refresh-cache in §18: there's no backend
+of ours in that path to add a check to (the calls go straight to
+YouTrack's `issues/{id}/attachments/{id}` REST endpoint via the viewing
+user's own session), and YouTrack's own permission model plus its native
+destructive-action consent prompt (§17) already gate the underlying
+action regardless of what this app's UI shows or hides. The UI-level gate
+here is a *policy* restriction on top of that (limiting the feature to
+admins as a matter of this app's own design, not a security boundary
+being newly introduced) — meaningfully different from §18, where hiding
+the button without a backend check would have left a real, exploitable
+data-exposure gap.
+
+## 20. Next steps
 
 1. ~~Complete first-run setup~~ **Done**.
 2. ~~Create a test project~~ **Done** — "Demo project."
@@ -727,10 +812,14 @@ that couldn't be verified.
     permissions, so reading or triggering the shared cache is now
     server-side gated to `ADMIN_READ_APP`/`ADMIN_UPDATE_APP`, verified
     against a real non-admin account.
-12. ~~Document workflow-activation requirements~~ **Done** (§18) — added a
-    "Turning on cached mode" step to the README rather than assume
-    automatic project attachment, since it couldn't be confirmed either
-    way on a single-project test instance.
+12. ~~Document workflow-activation requirements~~ **Done** (§18, confirmed
+    definitively in §19) — added a "Turning on cached mode" step to the
+    README; a second test project proved attachment isn't automatic, so
+    this is now stated as a confirmed requirement rather than a hedge.
+13. ~~Gate bulk delete behind admin permissions~~ **Done** (§19) — a new
+    `global/permissions` endpoint exposes the viewer's admin status to the
+    frontend, which now hides selection checkboxes, the selection bar,
+    and the delete-confirm panel entirely for non-admins.
 
 All planned v1 features are now built. Remaining open items, none
 blocking: workflow execution budget at real scale (§7/§15, still only

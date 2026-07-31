@@ -49,10 +49,13 @@ below:
   de-duplicating them would reclaim. Cached mode only.
 - **Manual refresh** — force a recompute without waiting for the hourly
   schedule.
-
-Not yet built: bulk delete. Every feature above is read-only; deleting
-attachments is deliberately still on the roadmap rather than rushed in —
-see `DESIGN.md` §17.
+- **Bulk delete** — select attachments in the table, confirm in a dry-run
+  panel that lists exactly what will be removed, then delete for real via
+  the same REST call a manual delete would use (so YouTrack's own
+  permission model and destructive-action consent prompt still apply).
+  **Admin-only** by policy, on top of that — not just each issue's own
+  delete permission — since this tool can select across every project at
+  once. See `DESIGN.md` §17 and §19.
 
 ## How it works, briefly
 
@@ -130,16 +133,20 @@ That builds and uploads the app in one go. Once it's uploaded:
    Insights," and make sure it's enabled.
 2. **Attachment Insights** should now appear as its own entry in the
    central left sidebar for everyone on the instance.
-3. **Turning on cached mode (admin-only, required — not confirmed
-   automatic):** the scheduled hourly job that powers cached mode
-   (growth chart, duplicate detection, instant load on large instances)
-   only fires for projects the app is attached to. We could not confirm
-   whether YouTrack attaches an app to all projects automatically on
-   install — it may need a manual step. Check
-   **Administration → Apps → Attachment Insights → Projects** and, if it
-   isn't already attached to the project(s) you care about, attach it
-   there. Skip this if you only ever plan to use live mode (accessible to
-   every user regardless of this step).
+3. **Turning on cached mode (admin-only, required manual step):** the
+   scheduled hourly job that powers cached mode (growth chart, duplicate
+   detection, instant load on large instances) only fires for projects
+   the app is attached to — and attachment is **not** automatic. Confirmed
+   directly: a project created after this app was installed did not show
+   up under the app's project list, even with issues and attachments
+   already in it (see `DESIGN.md` §19). To fix: open
+   **Administration → Apps → Attachment Insights**, open the **Projects**
+   tab, click **Manage projects**, and check the project(s) you want
+   covered (or **Select all projects**), then **Save**. Repeat this
+   whenever a new project is created that cached mode should include.
+   Skip this if you only ever plan to use live mode — live mode scans
+   every project the viewing user can see regardless of this setting, and
+   is available to every user, not just admins.
 4. Cached mode also needs its first data point before the growth chart or
    duplicate detection have anything to show, and is only visible to
    admin-level users (see "Features" above for why). As an admin, either
@@ -273,10 +280,13 @@ normal reload.
   rather than getting the instant cached load — a deliberate trade for
   not exposing a shared, unrestricted-scan cache to every user. See
   "Features" above.
-- **Whether the scheduled workflow attaches to new projects
-  automatically on app install is unconfirmed** (only tested on a
-  single-project instance). See "Installing" step 3.
-- **No bulk delete yet** (see above).
+- **New projects are not automatically covered by cached mode** — the app
+  has to be manually re-attached to each project via **Manage projects**
+  (confirmed, not just suspected — see "Installing" step 3 and
+  `DESIGN.md` §19). Live mode is unaffected; it always scans everything
+  the viewing user can see.
+- **Bulk delete is admin-only**, even for a user who has delete
+  permission on the specific issue — see "Features" above.
 - Duplicate detection compares full attachment content (not a
   cryptographic hash — see `DESIGN.md` §15 for why), gated behind a
   same-size check first to bound cost, but a project with many

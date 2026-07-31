@@ -324,7 +324,8 @@ const AttachmentsTable: React.FunctionComponent<{
   categories: CategoryTotal[];
   attachments: AttachmentRow[];
   onDataChanged: () => void;
-}> = ({categories, attachments, onDataChanged}) => {
+  isAdmin: boolean;
+}> = ({categories, attachments, onDataChanged, isAdmin}) => {
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>('size');
@@ -429,7 +430,7 @@ const AttachmentsTable: React.FunctionComponent<{
         ))}
       </div>
 
-      {selected.size > 0 && (
+      {isAdmin && selected.size > 0 && (
         <div className="ai-selection-bar">
           <span>{selected.size} selected</span>
           <div className="ai-selection-actions">
@@ -443,7 +444,7 @@ const AttachmentsTable: React.FunctionComponent<{
         </div>
       )}
 
-      {confirming && (
+      {isAdmin && confirming && (
         <DeleteConfirmPanel
           rows={selectedRows}
           deleting={deleting}
@@ -467,14 +468,16 @@ const AttachmentsTable: React.FunctionComponent<{
         <table className="ai-table">
           <thead>
             <tr>
-              <th className="ai-select-col">
-                <input
-                  type="checkbox"
-                  checked={rows.length > 0 && rows.every((r) => selected.has(rowKey(r)))}
-                  onChange={toggleAllVisible}
-                  aria-label="Select all visible"
-                />
-              </th>
+              {isAdmin && (
+                <th className="ai-select-col">
+                  <input
+                    type="checkbox"
+                    checked={rows.length > 0 && rows.every((r) => selected.has(rowKey(r)))}
+                    onChange={toggleAllVisible}
+                    aria-label="Select all visible"
+                  />
+                </th>
+              )}
               <th>File</th>
               <th>Issue</th>
               <th>Uploader</th>
@@ -487,14 +490,16 @@ const AttachmentsTable: React.FunctionComponent<{
               const key = rowKey(row);
               return (
                 <tr key={key}>
-                  <td className="ai-select-col">
-                    <input
-                      type="checkbox"
-                      checked={selected.has(key)}
-                      onChange={() => toggleRow(key)}
-                      aria-label={`Select ${row.name}`}
-                    />
-                  </td>
+                  {isAdmin && (
+                    <td className="ai-select-col">
+                      <input
+                        type="checkbox"
+                        checked={selected.has(key)}
+                        onChange={() => toggleRow(key)}
+                        aria-label={`Select ${row.name}`}
+                      />
+                    </td>
+                  )}
                   <td>
                     <div className="ai-file-cell">
                       <span className="ai-swatch" style={{background: categoryVar(row.category)}}/>
@@ -772,6 +777,7 @@ const AppComponent: React.FunctionComponent = () => {
   const [error, setError] = useState<string | null>(null);
   const [modeOverride, setModeOverride] = useState<ModeOverride>('auto');
   const [refreshToken, setRefreshToken] = useState(0);
+  const [isAdmin, setIsAdmin] = useState(false);
 
   useEffect(() => {
     host.fetchYouTrack('admin/projects?fields=id,name,shortName', {method: 'GET'})
@@ -781,6 +787,15 @@ const AppComponent: React.FunctionComponent = () => {
 
   useEffect(() => {
     api.global['stats-cache'].GET({}).then(setCache).catch(() => setCache(null));
+  }, []);
+
+  useEffect(() => {
+    // Bulk delete is admin-only by policy (not just by each issue's own
+    // delete permission — see DESIGN.md §19): unlike cached mode, its
+    // delete calls go straight to YouTrack's REST API via the viewer's own
+    // session, not through this app's backend, so there's nothing else to
+    // gate it against. Defaults to false (hidden) until this resolves.
+    api.global.permissions.GET({}).then((r) => setIsAdmin(r.isAdmin)).catch(() => setIsAdmin(false));
   }, []);
 
   const cacheAvailable = Boolean(cache) && (cache?.computedAt ?? 0) > 0;
@@ -865,6 +880,7 @@ const AppComponent: React.FunctionComponent = () => {
         categories={display.categories}
         attachments={display.attachments}
         onDataChanged={handleDataChanged}
+        isAdmin={isAdmin}
       />
     </div>
   );
