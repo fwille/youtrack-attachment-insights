@@ -58,7 +58,14 @@ export type StatsCache = {
 };
 
 export default function handle(ctx: CtxGet<StatsCache, Record<string, never>, "global">): void {
-  const raw = ctx.globalStorage.extensionProperties.statsCache;
+  // The scheduled refresh job runs as YouTrack's system workflow user, which
+  // has unrestricted permissions (see docs on Issue.onSchedule) — so the
+  // shared cache it produces can contain data beyond what any given viewer
+  // is allowed to see. Restricting reads to admins (who already have
+  // instance-wide visibility) is what keeps that gap from leaking data.
+  const isAdmin = (ctx.currentUser as unknown as {hasPermission: (key: string) => boolean})
+    .hasPermission('ADMIN_READ_APP');
+  const raw = isAdmin ? ctx.globalStorage.extensionProperties.statsCache : undefined;
 
   if (!raw) {
     ctx.response.json({

@@ -17,7 +17,8 @@ project:
 
 **Cached mode** — a scheduled background job pre-computes stats hourly,
 kicks in automatically for large instances (or toggle it manually).
-Adds growth-over-time and possible-duplicates panels:
+Adds growth-over-time and possible-duplicates panels. Admin-only — see
+below:
 
 ![Cached mode: cache status banner, growth chart, duplicate detection, storage breakdown](docs/screenshots/cached-mode.png)
 
@@ -36,7 +37,11 @@ Adds growth-over-time and possible-duplicates panels:
   re-scanning everything on every visit. Kicks in automatically past
   5,000 issues, or toggle it by hand. Honest about its tradeoff: it shows
   the top tracked attachments (heaviest + stalest), not the literal full
-  corpus — the banner and chart captions say so.
+  corpus — the banner and chart captions say so. **Admin-only**: the
+  scheduled job that populates the cache runs with unrestricted
+  permissions, so reading or refreshing the shared cache requires
+  admin-level access (`ADMIN_READ_APP`/`ADMIN_UPDATE_APP`) — everyone else
+  always sees live mode. See `DESIGN.md` §18 for why.
 - **Growth over time** — 90-day rolling daily snapshots, 7d/30d/90d
   toggle. Cached mode only (it's the thing computing the snapshots).
 - **Duplicate detection** — finds attachments that are byte-for-byte
@@ -62,7 +67,11 @@ Two data modes, picked automatically (or manually):
   and bounded top-N lists (heaviest/stalest attachments, likely
   duplicates) — in the app's global storage. The widget just reads that
   instantly instead of re-scanning. Switches on automatically once an
-  instance has more than 5,000 issues.
+  instance has more than 5,000 issues. Because the scheduled scan runs as
+  YouTrack's system "workflow user" (unrestricted permissions, by design —
+  see [on-schedule rules](https://www.jetbrains.com/help/youtrack/devportal/on-schedule-rules.html)),
+  reading or refreshing the shared cache is restricted to users with
+  admin-level access; everyone else transparently stays on live mode.
 
 The full design history — including the platform quirks and bugs
 discovered while building this (an undocumented API capability, a
@@ -121,9 +130,20 @@ That builds and uploads the app in one go. Once it's uploaded:
    Insights," and make sure it's enabled.
 2. **Attachment Insights** should now appear as its own entry in the
    central left sidebar for everyone on the instance.
-3. Optional but recommended: cached mode needs its first data point
-   before the growth chart or duplicate detection have anything to show.
-   Either wait for the first hourly run, or open the widget, switch to
+3. **Turning on cached mode (admin-only, required — not confirmed
+   automatic):** the scheduled hourly job that powers cached mode
+   (growth chart, duplicate detection, instant load on large instances)
+   only fires for projects the app is attached to. We could not confirm
+   whether YouTrack attaches an app to all projects automatically on
+   install — it may need a manual step. Check
+   **Administration → Apps → Attachment Insights → Projects** and, if it
+   isn't already attached to the project(s) you care about, attach it
+   there. Skip this if you only ever plan to use live mode (accessible to
+   every user regardless of this step).
+4. Cached mode also needs its first data point before the growth chart or
+   duplicate detection have anything to show, and is only visible to
+   admin-level users (see "Features" above for why). As an admin, either
+   wait for the first hourly run, or open the widget, switch to
    **Cached**, and click **Refresh now**.
 
 Re-deploying after a code change is just `npm run update` (build +
@@ -248,6 +268,14 @@ normal reload.
 - **Workflow execution cost at real scale is unverified.** Tested against
   a local instance with a handful of issues; the scheduled job's actual
   runtime on an instance with thousands of issues hasn't been measured.
+- **Cached mode is admin-only**, and non-admin users on very large
+  instances therefore always pay the full live-scan cost on every visit
+  rather than getting the instant cached load — a deliberate trade for
+  not exposing a shared, unrestricted-scan cache to every user. See
+  "Features" above.
+- **Whether the scheduled workflow attaches to new projects
+  automatically on app install is unconfirmed** (only tested on a
+  single-project instance). See "Installing" step 3.
 - **No bulk delete yet** (see above).
 - Duplicate detection compares full attachment content (not a
   cryptographic hash — see `DESIGN.md` §15 for why), gated behind a

@@ -68,7 +68,7 @@ broken down by file type/category, and lets you search across attachments.
   personal/internal tool — manual/CLI deploy is the path.
 - **Workflow script execution budget**: JetBrains docs don't publish hard
   numbers. Treat as **empirical** — validate against your actual
-  self-hosted instance during prototyping (§18 step 5) rather than assuming
+  self-hosted instance during prototyping (§19 step 5) rather than assuming
   numbers from docs. A defensive pattern (e.g. round-robin scheduling across
   projects rather than scanning everything on every run) is likely
   warranted regardless of the exact limit.
@@ -127,7 +127,7 @@ roughly in order of cost:
   instance to confirm practical payload size limits before locking in the
   schema (see §4).
 - **Workflow script execution budget**: no hard numbers in docs; validate
-  empirically once prototyping against the real instance (§18 step 5).
+  empirically once prototyping against the real instance (§19 step 5).
 
 ## 8. Visual direction (v1)
 
@@ -608,7 +608,98 @@ Scoped to the main attachments table only for v1; the duplicates panel
 doesn't get its own delete-this-copy action yet (a natural fast-follow,
 not built here).
 
-## 18. Next steps
+## 18. Permission scoping fix + workflow-activation clarification (done)
+
+Prompted by a direct question: does the app actually respect the viewing
+user's own YouTrack permissions everywhere, and is the cache-refresh
+workflow automatically active on install?
+
+**Finding 1 — live mode was already correct.** `attachments-summary/GET.ts`
+calls `search(null, '', ctx.currentUser)`, and YouTrack's own `search()`
+API scopes results to whatever the passed-in user can see. Nothing to fix.
+
+**Finding 2 — cached mode wasn't.** The scheduled `Issue.onSchedule` rule
+(§15) that recomputes the shared cache runs as YouTrack's system "workflow
+user," which per JetBrains' own docs
+(devportal/on-schedule-rules.html) "is granted a full set of permissions
+[that] cannot be modified." Manual "Refresh now," by contrast, scans with
+the clicking user's own permissions (same `ctx.currentUser` pattern as live
+mode). Both write to the same shared `statsCache` extension property, so
+the cache any given viewer reads could contain data an unprivileged system
+scan gathered — a real gap, not a theoretical one.
+
+The system-user privilege on scheduled rules isn't something an app can
+change (it's how `Issue.onSchedule` works, full stop), so the fix has to be
+on the consumption side: who's allowed to read or trigger the shared cache,
+not how the scheduled scan itself runs. Went with the more thorough of two
+options rather than just disclosing the gap in the UI: gate both
+`global/stats-cache` (GET) and `global/refresh-cache` (POST) behind an
+admin-level permission check, enforced server-side (not just hiding a
+button — hiding a button doesn't stop a direct API call).
+
+Found the mechanism in `@jetbrains/youtrack-workflow-types`:
+`User.hasPermission(permissionKey: string, project: Project): boolean`
+(`@since 2025.3`) — "if omitted, checks if the user has the global role."
+Its permission-key list ([devportal/app-permissions.html](https://www.jetbrains.com/help/youtrack/devportal/app-permissions.html))
+has a small "System" category — `ADMIN_READ_APP` / `ADMIN_UPDATE_APP` — that
+maps directly to Administration → Apps access, which is exactly the
+"admin-level" boundary wanted here. Used `ADMIN_READ_APP` for the GET
+(reading the cache) and `ADMIN_UPDATE_APP` for the POST (recomputing it).
+One type/runtime mismatch worth flagging for future work in this codebase:
+`ctx.currentUser` is typed against the generated REST-ish `@/api/youtrack-types`
+User (a plain data shape, no `hasPermission` declared), not the scripting-api
+`User` class that actually documents the method — same pattern as the
+`globalStorage.extensionProperties` gap from earlier (§9/§14): real at
+runtime, just not reflected in the type the generator hands you. Called it
+through a narrow local cast (`ctx.currentUser as unknown as {hasPermission...}`)
+rather than widening the type everywhere.
+
+Non-admin callers get back the same zeroed placeholder shape already used
+for "no cache computed yet" — no new response shape, no new error path.
+That turned out to cascade for free on the frontend: `cacheAvailable` in
+`app.tsx` is derived from `cache.computedAt > 0`, and every cached-mode UI
+element (the Live/Cached toggle, the cache banner, the Refresh button, the
+growth chart, duplicates panel) is already gated behind `canUseCached` →
+`cacheAvailable`. Denying at the backend was enough; no frontend changes
+were needed at all.
+
+Verified with a real non-admin account, not just by reading the code: used
+the admin token to create a fresh user (`POST /api/users`, no project
+roles granted), then drove two separate logged-in Playwright sessions
+against the local instance. Admin: Cached toggle visible, switching to it
+shows real cached data (growth chart, duplicate group, "Refresh now"
+works). Non-admin: no Cached toggle at all, Live mode correctly shows 0
+attachments (no read access to Demo project — confirming live-mode scoping
+still works unchanged). Banned the test account afterward rather than
+leaving it live (`POST /api/users/{id}` with `banned: true` — direct
+`DELETE` on a user came back `400 Bad Request`, so ban is the cleanup path
+that actually works here).
+
+One consequence worth naming rather than glossing over: cached mode's
+performance benefit (§15 — avoiding a full re-scan on every visit past the
+5,000-issue auto-threshold) is now an admin-only benefit. A non-admin user
+on a very large instance is always in live mode and pays the full scan
+cost every time. That's the correct trade for the security fix — showing
+a non-admin a fast dashboard populated by an unrestricted system scan
+would be the bug, not the feature — but it is a real, deliberate cost.
+
+**Finding 3 — workflow activation couldn't be confirmed as automatic.**
+Checked whether the app (and its scheduled rule) attaches itself to
+project(s) automatically on install, since `Issue.onSchedule`'s `search`
+property only fires the rule's action for issues matching that search
+scope — an app attached to zero projects may mean the scheduled job never
+fires at all. Administration → Apps → Attachment Insights showed "Projects
+1" on the local instance, and `GET /api/admin/projects` confirmed there's
+exactly one project on it (Demo project) — so "1" is consistent with
+either "attached automatically" or "attached incidentally while testing
+earlier this session," and there was never an observed zero-project state
+to disambiguate the two. Rather than assume the optimistic answer, documented
+the manual attach-to-a-project step in the README as a required
+post-install check (README → "Installing" → step 2, and a new
+"Turning on cached mode" callout) instead of promising automatic behavior
+that couldn't be verified.
+
+## 19. Next steps
 
 1. ~~Complete first-run setup~~ **Done**.
 2. ~~Create a test project~~ **Done** — "Demo project."
@@ -631,6 +722,15 @@ not built here).
     confirmation, then a real delete, implemented entirely client-side via
     the REST API after discovering the backend can't mutate entities at
     all (§17).
+11. ~~Gate cached mode behind admin permissions~~ **Done** (§18) — the
+    scheduled cache-refresh job runs with unrestricted system-user
+    permissions, so reading or triggering the shared cache is now
+    server-side gated to `ADMIN_READ_APP`/`ADMIN_UPDATE_APP`, verified
+    against a real non-admin account.
+12. ~~Document workflow-activation requirements~~ **Done** (§18) — added a
+    "Turning on cached mode" step to the README rather than assume
+    automatic project attachment, since it couldn't be confirmed either
+    way on a single-project test instance.
 
 All planned v1 features are now built. Remaining open items, none
 blocking: workflow execution budget at real scale (§7/§15, still only

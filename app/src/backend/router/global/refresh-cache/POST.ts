@@ -165,6 +165,20 @@ function upsertHistory(existing: HistoryPoint[], entry: HistoryPoint): HistoryPo
 }
 
 export default function handle(ctx: CtxPost<Record<string, never>, StatsCache, never, "global">): void {
+  // See stats-cache/GET.ts for why this is admin-gated: the shared cache is
+  // populated by a system user with unrestricted permissions, so both
+  // reading and (re)computing it need to stay behind an admin check rather
+  // than the requesting user's own permissions.
+  const isAdmin = (ctx.currentUser as unknown as {hasPermission: (key: string) => boolean})
+    .hasPermission('ADMIN_UPDATE_APP');
+  if (!isAdmin) {
+    ctx.response.json({
+      computedAt: 0, totalSize: 0, totalCount: 0, issueCount: 0,
+      categories: [], topHeaviest: [], topStalest: [], history: [], duplicates: [],
+    });
+    return;
+  }
+
   const topLimit = 50;
   const computedAt = Date.now();
 
