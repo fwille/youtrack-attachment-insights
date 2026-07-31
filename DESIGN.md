@@ -183,7 +183,7 @@ regardless of scope.
 - **Workflow execution budget at real scale is unverified** — tested
   against a local instance with a handful of issues; runtime on an
   instance with thousands of issues hasn't been measured.
-- **No LICENSE file yet** — tracked as a pre-1.0 gap, not yet resolved.
+- ~~No LICENSE file~~ **Resolved** — MIT, added in §20's follow-up.
 
 ---
 
@@ -1057,10 +1057,11 @@ Insights → Settings tab still renders with no orphaned-setting error).
 
 **What's still open before a real 1.0.0** — handed to the user rather than
 guessed at, since each involves a judgment call this doc shouldn't make
-unilaterally: no `LICENSE` file exists anywhere in the repo (matters more
-now that built zips are distributed via GitHub Releases); whether `0.1.0`
-→ `1.0.0` should happen now or after more real-instance usage; the
-still-unverified workflow-execution-budget-at-scale question (§7/§15,
+unilaterally: LICENSE choice (**resolved**: MIT, added — see
+[`LICENSE`](LICENSE)); whether `0.1.0` → `1.0.0` should happen now or
+after more real-instance usage (**resolved for now**: staying at `0.1.0`
+until the workflow-execution-budget question below has a real answer);
+the still-unverified workflow-execution-budget-at-scale question (§7/§15,
 long-standing, not new); and the 14 `npm install` advisories noted but
 never triaged back in §9.
 
@@ -1103,10 +1104,11 @@ never triaged back in §9.
 14. ~~Pre-1.0 hardening pass~~ **Done** (§20) — security review (one real
     finding, fixed), dead generator-scaffold code removed, this doc
     restructured.
+15. ~~Add a LICENSE~~ **Done** — MIT, added post-§20.
 
-All planned v1 features are now built. Remaining open items before a real
-1.0.0, none blocking further use: no `LICENSE` file yet, `0.1.0` → `1.0.0`
-version-bump timing, workflow execution budget at real scale (§7/§15,
-still only tested against a tiny local instance), the untriaged `npm
-install` advisories from §9, and whatever surfaces from actual use on a
-real instance rather than a local Docker one.
+All planned v1 features are now built. Staying at `0.1.0` for now rather
+than bumping to `1.0.0` — deliberate, not an oversight (see §20). Remaining
+open items, none blocking further use: workflow execution budget at real
+scale (§7/§15, still only tested against a tiny local instance), the
+untriaged `npm install` advisories from §9, and whatever surfaces from
+actual use on a real instance rather than a local Docker one.

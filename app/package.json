@@ -2,6 +2,7 @@
   "name": "attachment-insights",
   "private": true,
   "version": "0.1.0",
+  "license": "MIT",
   "type": "module",
   "enhancedDX": "true",
   "scripts": {

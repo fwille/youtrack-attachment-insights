@@ -292,3 +292,7 @@ normal reload.
   same-size check first to bound cost, but a project with many
   coincidentally-same-size attachments will do more work than one
   without.
+
+## License
+
+[MIT](LICENSE)
