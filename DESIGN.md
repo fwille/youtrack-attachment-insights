@@ -1,6 +1,6 @@
 # YouTrack Attachment Insights — Design Doc
 
-Status: **v0.1.0 shipped — all planned v1 features built, pre-1.0 hardening in progress**
+Status: **v1.0.0 shipped — all planned v1 features built and hardened**
 Last updated: 2026-07-31
 
 This doc has two parts. **Overview** (below) is the current-state reference —
@@ -268,7 +268,7 @@ broken down by file type/category, and lets you search across attachments.
   personal/internal tool — manual/CLI deploy is the path.
 - **Workflow script execution budget**: JetBrains docs don't publish hard
   numbers. Treat as **empirical** — validate against your actual
-  self-hosted instance during prototyping (§25 step 5) rather than assuming
+  self-hosted instance during prototyping (§26 step 5) rather than assuming
   numbers from docs. A defensive pattern (e.g. round-robin scheduling across
   projects rather than scanning everything on every run) is likely
   warranted regardless of the exact limit.
@@ -327,7 +327,7 @@ roughly in order of cost:
   instance to confirm practical payload size limits before locking in the
   schema (see §4).
 - **Workflow script execution budget**: no hard numbers in docs; validate
-  empirically once prototyping against the real instance (§25 step 5).
+  empirically once prototyping against the real instance (§26 step 5).
 
 ### 8. Visual direction (v1)
 
@@ -1067,12 +1067,13 @@ Insights → Settings tab still renders with no orphaned-setting error).
 guessed at, since each involves a judgment call this doc shouldn't make
 unilaterally: LICENSE choice (**resolved**: MIT, added — see
 [`LICENSE`](LICENSE)); whether `0.1.0` → `1.0.0` should happen now or
-after more real-instance usage (**resolved for now**: staying at `0.1.0`
-until the workflow-execution-budget question below has a real answer);
-the still-unverified workflow-execution-budget-at-scale question (§7/§15,
-long-standing, not new); and the 14 `npm install` advisories noted but
-never triaged back in §9 (**triaged, see §21**: 6 fixed, 8 accepted as a
-documented, currently-unfixable upstream gap).
+after more real-instance usage (**resolved, see §25**: released as
+`1.0.0` at explicit direction, as a maturity marker rather than a claim
+that the workflow-execution-budget question below has a real answer
+yet); the still-unverified workflow-execution-budget-at-scale question
+(§7/§15, long-standing, not new); and the 14 `npm install` advisories
+noted but never triaged back in §9 (**triaged, see §21**: 6 fixed, 8
+accepted as a documented, currently-unfixable upstream gap).
 
 ### 21. npm audit triage (done) — real fix for 6 of 14, rest is a confirmed upstream gap
 
@@ -1400,7 +1401,38 @@ starting from zero. `npm audit` stayed at 8 (§21's accepted
 `@eslint/eslintrc` chain) — none of the merged bumps touched it either
 way.
 
-### 25. Next steps
+### 25. Releasing 1.0.0
+
+Bumped `app/package.json` and `app/manifest.json` from `0.1.0` to
+`1.0.0`, at explicit direction rather than because some previously-open
+question got resolved. Worth being precise about what that does and
+doesn't claim, since §20 deliberately held off on this exact bump for a
+stated reason: **`1.0.0` here is a maturity/API-stability marker — "all
+planned v1 features are built, hardened, and the app's surface is
+settled" — not a claim that every open item is closed out.**
+Specifically still true after this release, same as before it:
+
+- **Workflow execution budget at real scale is still unverified**
+  (§7/§15) — only ever tested against a tiny local instance, not a
+  real multi-thousand-issue one. Nothing about this release changes
+  that; it's still the most significant unknown for a large instance.
+- The `@eslint/eslintrc` advisory chain (§21) is still open, still
+  low-risk and dev-tooling-only, still waiting on an upstream release.
+- Real-instance usage (as opposed to a local Docker one) still hasn't
+  happened yet; whatever surfaces from that is still ahead of this
+  release, not behind it.
+
+None of that blocks calling this `1.0.0` — the feature set has been
+stable for a while, this pre-release pass added real hardening (security
+review, dead-code removal, a real type-checking gate that found and
+fixed two dormant bugs, 96 tests, a triaged dependency tree), and
+"wait for perfect confidence at scale" isn't a bar `0.1.0` → `1.0.0` is
+meant to clear — that's what "known limitations" sections are for. Tagged
+`v1.0.0`, which the existing CI release job (`.github/workflows/ci.yml`,
+unchanged — set up back when `0.1.0` shipped) picks up automatically:
+builds, packs, and publishes a GitHub Release with the zip attached.
+
+### 26. Next steps
 
 1. ~~Complete first-run setup~~ **Done**.
 2. ~~Create a test project~~ **Done** — "Demo project."
@@ -1472,10 +1504,13 @@ way.
     and confirmed fixed rather than assumed), 3 closed with an
     explanation since each needs real follow-up work, not just a version
     bump.
+22. ~~Release `1.0.0`~~ **Done** (§25) — a maturity marker, not a claim
+    that every open item is resolved; see §25 for exactly what is and
+    isn't covered by that.
 
-All planned v1 features are now built. Staying at `0.1.0` for now rather
-than bumping to `1.0.0` — deliberate, not an oversight (see §20). Remaining
-open items, none blocking further use: workflow execution budget at real
+All planned v1 features are built, hardened, and released as `1.0.0`.
+Remaining open items, none blocking further use, carried forward
+unchanged by the version bump (§25): workflow execution budget at real
 scale (§7/§15, still only tested against a tiny local instance), the
 still-open `@eslint/eslintrc` advisory chain from §21 (nothing to do but
 wait for an upstream release), and whatever surfaces from actual use on a
