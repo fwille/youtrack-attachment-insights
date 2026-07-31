@@ -129,6 +129,26 @@ That builds and uploads the app in one go. Once it's uploaded:
 Re-deploying after a code change is just `npm run update` (build +
 upload) from `app/`.
 
+### Alternative: upload via the UI instead of the CLI
+
+If you'd rather not put a permanent token in `.env` on the build machine,
+or the machine doing the building can't reach the YouTrack instance over
+the network (e.g. it's behind a firewall, or you want to hand the app to
+someone else to install), build a ZIP instead and upload it by hand:
+
+```bash
+cd app
+nvm install && nvm use   # same Node-version step as above — still applies
+npm install
+npm run build
+npm run pack              # produces app/attachment-insights.zip
+```
+
+Then in YouTrack: **Administration → Apps → Add app… → Upload ZIP file…**
+and select `attachment-insights.zip`. Uploading again later (after
+rebuilding) updates the existing installation in place rather than
+creating a duplicate — confirmed by testing this path directly.
+
 ### Trying it locally first
 
 There's a ready-to-go local YouTrack instance for testing changes before
