@@ -25,7 +25,7 @@
       "@/*": ["./src/*"],
       "@backend/*": ["./src/backend/*"]
     },
-    "types": ["@jetbrains/youtrack-workflow-types/scripting-api"]
+    "types": ["vite/client", "@jetbrains/youtrack-workflow-types/scripting-api"]
   },
   "include": [
     "src",

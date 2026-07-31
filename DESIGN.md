@@ -104,6 +104,7 @@ alternatives considered, and how each was verified.
 | `project` filter param validated against an allow-list pattern before use | It was being spliced unescaped into a `search()` query string — not a permission bypass, but unvalidated input reaching a query interpreter | §21 |
 | Pure widget logic lives in `logic.ts`, separate from `app.tsx` | `app.tsx` calls `await YTApp.register()` at module scope, so it can only be imported inside the real widget iframe — never in a plain Node test | §22 |
 | Backend tests import the real router/workflow files directly, with `@jetbrains/youtrack-scripting-api/*` aliased to local stubs in `vitest.config.ts` | That package only exists inside YouTrack's own runtime, not as an installable module — nothing to resolve without a stand-in | §22 |
+| `ExtractRPCFromHandler` (`src/backend/types/utility.d.ts`) rewritten as small composed extractions rather than one compound conditional pattern | The generator-scaffolded original silently type-checked every API-derived type as `never` project-wide; nothing caught it because nothing ran `tsc` before §23 | §23 |
 
 ### API surface
 
@@ -266,7 +267,7 @@ broken down by file type/category, and lets you search across attachments.
   personal/internal tool — manual/CLI deploy is the path.
 - **Workflow script execution budget**: JetBrains docs don't publish hard
   numbers. Treat as **empirical** — validate against your actual
-  self-hosted instance during prototyping (§23 step 5) rather than assuming
+  self-hosted instance during prototyping (§24 step 5) rather than assuming
   numbers from docs. A defensive pattern (e.g. round-robin scheduling across
   projects rather than scanning everything on every run) is likely
   warranted regardless of the exact limit.
@@ -325,7 +326,7 @@ roughly in order of cost:
   instance to confirm practical payload size limits before locking in the
   schema (see §4).
 - **Workflow script execution budget**: no hard numbers in docs; validate
-  empirically once prototyping against the real instance (§23 step 5).
+  empirically once prototyping against the real instance (§24 step 5).
 
 ### 8. Visual direction (v1)
 
@@ -1220,7 +1221,113 @@ ignore updates for the deliberately-pinned
 go re-test whether the upstream bug that caused the pin is fixed, not
 something to suppress.
 
-### 23. Next steps
+### 23. A real type-checking gate, and a real generator bug it found
+
+Follow-up to §22's "no `tsc` gate exists" observation — that was flagged
+as worth fixing, not yet fixed. Fixed here, and it wasn't just adding a
+script: running `tsc` for the first time this project has ever run it
+surfaced ~80 real errors, traced to two independent, previously-invisible
+bugs, plus a couple of smaller gaps.
+
+**Why nothing ever caught this**: ESLint's TypeScript rules here are
+`tseslint.configs.recommended` — the syntax-only variant, not
+`recommendedTypeChecked`. Vite (`build:frontend`/`build:backend`) and
+Vitest both transpile via esbuild, which strips types without checking
+them. No step in `npm run build`, `npm run lint`, or `npm run test` had
+ever actually run the TypeScript compiler. The code has always worked
+correctly at runtime — none of this was a functional bug — but the type
+safety this whole architecture is nominally built around (a generated,
+typed API client, per §9) had silently provided none of its supposed
+guarantees from `tsc`'s perspective. Any IDE with a live TS language
+server would have shown this as a wall of red squiggles in `app.tsx`; it
+just never blocked a build or got noticed.
+
+**Bug 1: `HostAPI` — two independently-declared, incompatible types for
+the same real object.** `src/api/index.ts` passes `host` (typed via this
+project's own `@types/globals.d.ts`, where `HostAPI = PluginEndpointAPILayer`,
+using ring-ui-built's `RequestParams`) into
+`@jetbrains/youtrack-apps-tools/dx/api`'s `createApi`, whose own
+(unexported, so it can't be imported and reconciled directly) `HostAPI`
+type declares `fetchApp`'s `query` as bare `unknown` rather than
+`Record<string, unknown> | undefined`. Two packages, two authors, two
+`HostAPI` types for what's the same object at runtime — structurally
+incompatible from `tsc`'s point of view. **Fix**: cast at the call site
+to `Parameters<typeof createApiBase>[0]` — pulls the exact type the call
+actually needs without having to name or duplicate the internal type.
+
+**Bug 2, the bigger one: `ExtractRPCFromHandler` (`src/backend/types/utility.d.ts`,
+static/hand-owned since scaffolding — see §9, never regenerated) fixed
+its handler-scope type parameter to bare `string`** (e.g.
+`CtxPost<Body, Res, Query, string>`) instead of inferring it. Every real
+handler instantiates that parameter with a literal scope (`"global"`,
+`"project"`, etc.), and under `strictFunctionTypes`, a function accepting
+the narrower `Extract<Ctx, {scope: "global"}> & {...}` isn't assignable
+to a function type expecting the wider `Extract<Ctx, {scope: string}> &
+{...}` — contravariant parameter checking. So the whole conditional type
+fell through to its `never` branch for every single handler in the
+codebase, which is why `SummaryData`, `AttachmentRow`, `StatsCacheData`,
+and everything derived from them throughout `app.tsx` type-checked as
+`never`. This is a bug in the generator's own scaffolded contract, not
+something this project introduced — every app built from this same
+generator template almost certainly has the identical dormant bug,
+equally invisible for the identical reason (nothing runs `tsc`).
+
+Fixing the scope parameter (inferring it instead of fixing it to
+`string`) got the top-level match working, but `Query`/`Res` extraction
+*through* the `CtxGet`/`CtxPost` aliases stayed unreliable — `Query`
+specifically kept resolving to `never` even once the outer match
+succeeded (silently, in most cases: `Promise<never>.then(realCallback)`
+doesn't error, since `never` is assignable everywhere — the only reason
+this was visible at all is the handful of call sites passing a literal
+`{}` argument directly). Rather than keep fighting one large compound
+pattern (four simultaneous `infer`s, through a type-alias reference,
+through an intersection, through a nested `Extract` conditional — a lot
+for TS's inference engine to resolve in one shot), rewrote it as small,
+single-purpose, isolated extractions instead:
+
+```ts
+type CtxOf<T> = T extends (ctx: infer C) => void ? C : never;
+type QueryOf<C> = C extends {request: {query: infer Q}} ? Q : never;
+type ResOf<C> = C extends {response: {json: (object: infer R) => void}} ? R : never;
+type BodyOf<C> = C extends {request: {json: () => infer B}} ? B : never;
+type HasBody<C> = [BodyOf<C>] extends [never] ? false : true;
+```
+
+`ExtractRPCFromHandler<T>` now just composes these. Went from ~80 errors
+to 0 immediately once decomposed this way. Not fully sure *why* the
+compound version failed where the decomposed version succeeds — plausible
+enough (TS's candidate-inference algorithm juggling four `infer`
+positions simultaneously across a type-alias reference and an
+intersection is a lot to ask in one conditional check) without being
+certain it's the precise mechanism, and chasing the exact internals
+further wasn't worth it once a working, more readable alternative existed
+and was verified.
+
+**Two smaller gaps closed alongside**: `tsconfig.app.json`'s `types`
+array was missing `vite/client`, so `import.meta.env` had no type
+declaration at all (`Property 'env' does not exist on type 'ImportMeta'`).
+And `vite.config.ts`'s two custom plugin objects
+(`watchStaticJsonPlugin`, `cleanAssetsPlugin`) used `this.addWatchFile`/
+`this.meta` inside their `buildStart()` hooks without being typed as
+Vite's `Plugin`, so `this` resolved to the plain object literal's own
+inferred shape rather than Rollup's `PluginContext` — fixed by annotating
+both factories' return type as `Plugin`.
+
+**Wired in for real**: `npm run typecheck` (`tsc -b --noEmit`), inserted
+into `npm run build` right after `build:backend` (needs the generated
+`api.d.ts`/`app.d.ts`/etc. to exist first) and before `lint`/`test` —
+fails fast, cheapest check first. Same as `test` in §22, this gates both
+every local deploy (`npm run update`) and CI without a separate workflow
+change, since both just call `npm run build`. `*.tsbuildinfo` (the
+incremental-build cache `tsc -b` writes) added to `.gitignore`.
+
+Verified with the same rigor as everything else in this doc: full
+rebuild, lint, 96 tests, frontend build, manifest validation, upload, and
+a real Playwright pass against the local instance — all unaffected,
+confirming none of this changed runtime behavior, only made the type
+system actually tell the truth.
+
+### 24. Next steps
 
 1. ~~Complete first-run setup~~ **Done**.
 2. ~~Create a test project~~ **Done** — "Demo project."
@@ -1279,6 +1386,13 @@ something to suppress.
 19. ~~Add Dependabot~~ **Done** (§22) — weekly checks on `app/`'s npm tree
     and the GitHub Actions workflow, gated by the same CI build/lint/test
     every other change goes through.
+20. ~~Add a real type-checking gate~~ **Done** (§23) — `tsc -b --noEmit`,
+    wired into `npm run build`. Running it for the first time surfaced
+    ~80 real errors from two independent bugs (an unexported-type
+    mismatch for `HostAPI`, and a generator-scaffolded utility type that
+    fixed a handler-scope parameter to `string` instead of inferring it) —
+    both fixed; every API-derived type in `app.tsx` had been silently
+    type-checking as `never` since the project's first commit.
 
 All planned v1 features are now built. Staying at `0.1.0` for now rather
 than bumping to `1.0.0` — deliberate, not an oversight (see §20). Remaining

@@ -1,7 +1,7 @@
 import { resolve, dirname } from "node:path";
 import fs from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from '@vitejs/plugin-react';
 import { viteStaticCopy } from "vite-plugin-static-copy";
 import { youtrackAutoUpload, youtrackDevHtml, backendReloadPlugin, youtrackWidgetEntries } from '@jetbrains/youtrack-apps-tools/dx';
@@ -23,7 +23,7 @@ const dropCrossoriginAttributePlugin = () => {
   };
 };
 
-const watchStaticJsonPlugin = () => ({
+const watchStaticJsonPlugin = (): Plugin => ({
   name: 'watch-static-json',
   buildStart() {
     // Ensure frontend rebuilds (and re-copies via viteStaticCopy) when these files change
@@ -36,7 +36,7 @@ const watchStaticJsonPlugin = () => ({
   }
 });
 
-const cleanAssetsPlugin = () => {
+const cleanAssetsPlugin = (): Plugin => {
   return {
     name: "clean-assets-on-watch",
     apply: 'build' as const,

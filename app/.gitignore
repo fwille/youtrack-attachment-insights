@@ -29,6 +29,7 @@ coverage/
 # Misc caches
 .cache/
 .turbo/
+*.tsbuildinfo
 
 # Build coordination
 .backend-changed
