@@ -134,7 +134,11 @@ upload) from `app/`.
 If you'd rather not put a permanent token in `.env` on the build machine,
 or the machine doing the building can't reach the YouTrack instance over
 the network (e.g. it's behind a firewall, or you want to hand the app to
-someone else to install), build a ZIP instead and upload it by hand:
+someone else to install), you don't need to build anything yourself:
+
+**Download the latest pre-built zip from
+[Releases](https://github.com/fwille/youtrack-attachment-insights/releases/latest)**,
+or build it from source instead:
 
 ```bash
 cd app
