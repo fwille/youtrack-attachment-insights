@@ -91,6 +91,14 @@ export default tseslint.config(
     }
   },
   {
+    files: ["test/**/*.ts"],
+    rules: {
+      // Test fixtures are mostly literal expected values — the rule earns
+      // its keep in production code, not here.
+      "no-magic-numbers": "off",
+    }
+  },
+  {
     files: ["src/*.js"],
 
     languageOptions: {

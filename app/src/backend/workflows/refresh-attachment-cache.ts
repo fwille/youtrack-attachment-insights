@@ -10,7 +10,11 @@ import { requirements } from '../requirements';
 type AttachmentCategory =
   | 'images' | 'documents' | 'archives' | 'video' | 'audio' | 'spreadsheets' | 'code' | 'other';
 
-function categorize(extension: string | undefined, mimeType: string | undefined): AttachmentCategory {
+// Exported so test/backend/*.test.ts can exercise the real implementation
+// and cross-check it against the other duplicated copies of this logic —
+// see the comment at the top of attachments-summary/GET.ts for why this is
+// duplicated instead of shared via import.
+export function categorize(extension: string | undefined, mimeType: string | undefined): AttachmentCategory {
   const extensionMap: Record<string, AttachmentCategory> = {
     png: 'images', jpg: 'images', jpeg: 'images', gif: 'images', bmp: 'images',
     svg: 'images', webp: 'images', ico: 'images', tiff: 'images', tif: 'images', heic: 'images',
@@ -59,7 +63,7 @@ function categorize(extension: string | undefined, mimeType: string | undefined)
   return 'other';
 }
 
-function allCategories(): AttachmentCategory[] {
+export function allCategories(): AttachmentCategory[] {
   return ['images', 'documents', 'archives', 'video', 'audio', 'spreadsheets', 'code', 'other'];
 }
 
@@ -82,7 +86,7 @@ type HistoryPoint = {
   totalCount: number;
 };
 
-function upsertHistory(existing: HistoryPoint[], entry: HistoryPoint): HistoryPoint[] {
+export function upsertHistory(existing: HistoryPoint[], entry: HistoryPoint): HistoryPoint[] {
   const isoDateLength = 10;
   const retentionDays = 90;
   const msPerDay = 86400000;

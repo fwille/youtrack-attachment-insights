@@ -214,6 +214,8 @@ setup, and how the file-based backend routing works. The short version:
 npm run watch   # rebuild + auto-upload on file changes (no hot reload)
 npm run dev     # same, but with instant frontend hot reload
 npm run lint    # ESLint (also runs as part of `npm run build`)
+npm run test    # Vitest — pure logic + backend categorization/history (also runs as part of `npm run build`)
+npm run test:watch
 ```
 
 ## Troubleshooting

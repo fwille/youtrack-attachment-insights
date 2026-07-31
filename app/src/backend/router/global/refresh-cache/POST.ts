@@ -7,7 +7,10 @@ import { search } from '@jetbrains/youtrack-scripting-api/search';
 type AttachmentCategory =
   | 'images' | 'documents' | 'archives' | 'video' | 'audio' | 'spreadsheets' | 'code' | 'other';
 
-function categorize(extension: string | undefined, mimeType: string | undefined): AttachmentCategory {
+// Exported so test/backend/categorize.test.ts and history.test.ts can
+// exercise these directly and cross-check them against the other
+// duplicated copies of this logic — see attachments-summary/GET.ts.
+export function categorize(extension: string | undefined, mimeType: string | undefined): AttachmentCategory {
   const extensionMap: Record<string, AttachmentCategory> = {
     png: 'images', jpg: 'images', jpeg: 'images', gif: 'images', bmp: 'images',
     svg: 'images', webp: 'images', ico: 'images', tiff: 'images', tif: 'images', heic: 'images',
@@ -56,7 +59,7 @@ function categorize(extension: string | undefined, mimeType: string | undefined)
   return 'other';
 }
 
-function allCategories(): AttachmentCategory[] {
+export function allCategories(): AttachmentCategory[] {
   return ['images', 'documents', 'archives', 'video', 'audio', 'spreadsheets', 'code', 'other'];
 }
 
@@ -154,7 +157,7 @@ function findDuplicateGroups(candidates: Array<{ ref: IssueAttachment; row: Atta
     .slice(0, duplicateGroupLimit);
 }
 
-function upsertHistory(existing: HistoryPoint[], entry: HistoryPoint): HistoryPoint[] {
+export function upsertHistory(existing: HistoryPoint[], entry: HistoryPoint): HistoryPoint[] {
   const isoDateLength = 10;
   const retentionDays = 90;
   const msPerDay = 86400000;

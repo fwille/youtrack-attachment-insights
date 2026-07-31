@@ -102,6 +102,8 @@ alternatives considered, and how each was verified.
 | Bulk delete gated admin-only, UI-side only | Policy restriction (bigger blast radius than one manual delete), not a new security boundary — YouTrack's own per-issue permissions and native delete-consent prompt already gate the actual REST call | §19 |
 | Project attachment for the scheduled workflow is a required manual step | Confirmed empirically: a project added after install was not picked up automatically | §19 |
 | `project` filter param validated against an allow-list pattern before use | It was being spliced unescaped into a `search()` query string — not a permission bypass, but unvalidated input reaching a query interpreter | §21 |
+| Pure widget logic lives in `logic.ts`, separate from `app.tsx` | `app.tsx` calls `await YTApp.register()` at module scope, so it can only be imported inside the real widget iframe — never in a plain Node test | §22 |
+| Backend tests import the real router/workflow files directly, with `@jetbrains/youtrack-scripting-api/*` aliased to local stubs in `vitest.config.ts` | That package only exists inside YouTrack's own runtime, not as an installable module — nothing to resolve without a stand-in | §22 |
 
 ### API surface
 
@@ -264,7 +266,7 @@ broken down by file type/category, and lets you search across attachments.
   personal/internal tool — manual/CLI deploy is the path.
 - **Workflow script execution budget**: JetBrains docs don't publish hard
   numbers. Treat as **empirical** — validate against your actual
-  self-hosted instance during prototyping (§22 step 5) rather than assuming
+  self-hosted instance during prototyping (§23 step 5) rather than assuming
   numbers from docs. A defensive pattern (e.g. round-robin scheduling across
   projects rather than scanning everything on every run) is likely
   warranted regardless of the exact limit.
@@ -323,7 +325,7 @@ roughly in order of cost:
   instance to confirm practical payload size limits before locking in the
   schema (see §4).
 - **Workflow script execution budget**: no hard numbers in docs; validate
-  empirically once prototyping against the real instance (§22 step 5).
+  empirically once prototyping against the real instance (§23 step 5).
 
 ### 8. Visual direction (v1)
 
@@ -1122,7 +1124,103 @@ until `@eslint/eslintrc` itself ships a release with an updated
 `minimatch` pin — re-check on future `npm install` / dependency bumps
 rather than revisiting proactively.
 
-### 22. Next steps
+### 22. Test coverage, refreshed screenshots, Dependabot (done)
+
+Three more suggestions from a "what else would you improve before 1.0"
+review, all done together.
+
+**Automated tests, first time this project has had any**
+(`"test": "echo 'no tests'"` until now). Added Vitest — Vite's own test
+runner, zero new build-tool surface. The harder part wasn't the runner,
+it was that almost nothing in this codebase was importable in a plain
+Node test process:
+
+- `app.tsx` calls `await YTApp.register()` at module scope, so importing
+  it at all — even just to grab a helper function — only works inside the
+  actual YouTrack widget iframe. **Fix**: extracted every pure,
+  side-effect-free function (`formatBytes`, `formatDate`,
+  `formatRelativeTime`, `categoryVar`, `dedupeRows`, `rowKey`, `sortRows`,
+  `filterRows`, `resolveEffectiveMode`, `computeDisplay`) into a new
+  `src/widgets/attachment-insights/logic.ts`, with its own locally-declared
+  types rather than importing app.tsx's API-derived ones — TypeScript's
+  structural typing means app.tsx's richer types are still accepted
+  wherever these functions are called, no casting needed. `app.tsx` now
+  imports from `logic.ts` instead of declaring these itself. Verified
+  behavior didn't shift: full rebuild, lint, and a real Playwright pass
+  produced byte-identical widget output before and after.
+- The backend router files import `@jetbrains/youtrack-scripting-api/*`,
+  which isn't an installable npm package at all — it only exists inside
+  YouTrack's own JVM-hosted runtime (confirmed: not present in
+  `node_modules`, and `vite.config.backend.ts` marks it `external` rather
+  than resolving it). Importing these files directly in a test would fail
+  on module resolution. **Fix**: `vitest.config.ts` aliases both
+  `.../entities` and `.../search` to tiny local stubs
+  (`test/stubs/`) — just enough surface for these files to load without
+  throwing (`Issue.onSchedule(...)` specifically has to not throw, since
+  `refresh-attachment-cache.ts` calls it at module scope to register its
+  rule). Deliberately a *separate* config from `vite.config.ts`/
+  `vite.config.backend.ts`, not merged — those carry YouTrack-specific
+  plugins (widget-entry discovery, the backend router bundler with its
+  documented drops-top-level-`const` surprise) that have no business
+  running during a unit-test pass.
+- `categorize()`/`allCategories()` (in all three of their duplicated
+  locations — see §12) and `upsertHistory()` (both locations — see §15)
+  just got an `export` keyword added, nothing else. Tested by importing
+  each real file directly (not a shared reference copy — sharing one
+  would reintroduce the exact bundler bug that caused the duplication in
+  the first place) and asserting all copies agree on the same inputs, in
+  addition to testing the actual categorization/history behavior. This
+  makes the standing "the three copies could silently drift apart" risk
+  (noted as a known footgun, not previously mitigated) into something a
+  failing test catches instead of something a user notices.
+
+Wired into `npm run build` itself (right after lint, before the frontend
+build) rather than as a separate script someone has to remember to run —
+since `build` is what both `npm run update` (every local deploy) and CI
+already call, this gates both without touching the CI workflow beyond a
+job-name rename.
+
+**One real bug found by writing these tests, not hypothetically**:
+`resolveEffectiveMode('cached', /* canUseCached */ false, /* autoWantsCached */ true)`
+returned `'cached'`, not the `'live'` fallback the test expected. Not a
+bug reachable through the actual UI today — `app.tsx` already only ever
+sets `autoWantsCached` true when `canUseCached` is also true, so the two
+never disagree in practice — but `resolveEffectiveMode` itself didn't
+enforce that, it just trusted the caller. Fixed by checking
+`canUseCached` in the fallback branch too, not just the explicit-override
+branch. Purely defensive — doesn't change any current real-world
+behavior (reconfirmed via the same rebuild/lint/Playwright check) — but
+the function no longer depends on an invariant upheld somewhere else
+that nothing enforces if it's ever reused or the caller changes. Exactly
+the kind of thing a manual click-through would never surface, since the
+UI can't currently produce the inconsistent state.
+
+**Screenshots refreshed.** Both `docs/screenshots/*.png` predated bulk
+delete and admin-gating (§17–19) — no selection checkboxes, only one
+project in the dropdown. Re-captured both against the local instance in
+its current state. Turned up a small loose end while doing it: the
+duplicate-attachment example used for the "Possible duplicates" panel no
+longer existed (deleted at some point during earlier bulk-delete
+verification testing this session) — recreated it (downloaded
+`First attachment.png`'s real bytes via REST, re-uploaded them as
+`Duplicate copy.png` on the same issue) so the cached-mode screenshot
+still demonstrates that feature. The growth chart also has real
+multi-day data now instead of "not enough history yet," purely as a
+side effect of the local instance having accumulated a few days of
+cache history over the course of this project.
+
+**Dependabot added** (`.github/dependabot.yml`) — weekly checks for both
+the `app/` npm tree and the GitHub Actions used in `.github/workflows/`.
+Every PR it opens still has to pass `npm run build` (lint + test +
+manifest validation) in CI before it's mergeable, same as any other
+change — nothing here bypasses that. Deliberately not configured to
+ignore updates for the deliberately-pinned
+`@jetbrains/youtrack-apps-tools` / `@jetbrains/youtrack-workflow-types`
+(§9): a Dependabot PR bumping either of those is exactly the signal to
+go re-test whether the upstream bug that caused the pin is fixed, not
+something to suppress.
+
+### 23. Next steps
 
 1. ~~Complete first-run setup~~ **Done**.
 2. ~~Create a test project~~ **Done** — "Demo project."
@@ -1169,6 +1267,18 @@ rather than revisiting proactively.
     release) with no fix available yet — accepted as a documented,
     low-risk, dev-tooling-only gap rather than forcing a break (confirmed
     by testing: the naive global fix broke `eslint` outright).
+17. ~~Add automated tests~~ **Done** (§22) — Vitest, 96 tests covering
+    every pure function in the frontend and every duplicated
+    categorize()/upsertHistory() copy on the backend (cross-checked
+    against each other, not just individually correct). Found and fixed
+    one real (if currently unreachable) defensive-programming gap in
+    `resolveEffectiveMode` in the process.
+18. ~~Refresh README screenshots~~ **Done** (§22) — both were pre-bulk-delete,
+    pre-admin-gating; recaptured against the local instance's current
+    state.
+19. ~~Add Dependabot~~ **Done** (§22) — weekly checks on `app/`'s npm tree
+    and the GitHub Actions workflow, gated by the same CI build/lint/test
+    every other change goes through.
 
 All planned v1 features are now built. Staying at `0.1.0` for now rather
 than bumping to `1.0.0` — deliberate, not an oversight (see §20). Remaining

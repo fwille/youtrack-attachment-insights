@@ -11,11 +11,15 @@ import { search } from '@jetbrains/youtrack-scripting-api/search';
 type AttachmentCategory =
   | 'images' | 'documents' | 'archives' | 'video' | 'audio' | 'spreadsheets' | 'code' | 'other';
 
-function allCategories(): AttachmentCategory[] {
+// Exported (in addition to being used locally) so test/backend/categorize.test.ts
+// can exercise the real implementation directly — and, since this exact logic is
+// duplicated across three files per the bundler constraint above, cross-check that
+// all three copies still agree, catching future drift between them.
+export function allCategories(): AttachmentCategory[] {
   return ['images', 'documents', 'archives', 'video', 'audio', 'spreadsheets', 'code', 'other'];
 }
 
-function categorize(extension: string | undefined, mimeType: string | undefined): AttachmentCategory {
+export function categorize(extension: string | undefined, mimeType: string | undefined): AttachmentCategory {
   const extensionMap: Record<string, AttachmentCategory> = {
     png: 'images', jpg: 'images', jpeg: 'images', gif: 'images', bmp: 'images',
     svg: 'images', webp: 'images', ico: 'images', tiff: 'images', tif: 'images', heic: 'images',

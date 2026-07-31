@@ -1,6 +1,10 @@
 import React, {memo, useEffect, useMemo, useState} from 'react';
 import LoaderInline from '@jetbrains/ring-ui-built/components/loader-inline/loader-inline';
 import {createApi} from '@/api';
+import {
+  formatBytes, formatDate, formatRelativeTime, categoryVar, rowKey,
+  sortRows, filterRows, resolveEffectiveMode, computeDisplay,
+} from './logic';
 
 const host = await YTApp.register();
 const api = createApi(host);
@@ -23,12 +27,8 @@ type GroupMode = 'type' | 'uploader';
 type ModeOverride = 'auto' | 'live' | 'cached';
 
 const MS_PER_DAY = 86400000;
-const MS_PER_MINUTE = 60000;
-const MINUTES_PER_HOUR = 60;
 const STALE_THRESHOLD_DAYS = 90;
 const TOP_UPLOADERS = 8;
-const ISO_DATE_PREFIX_LENGTH = 10;
-const BYTES_PER_UNIT = 1024;
 const CACHE_ISSUE_THRESHOLD = 5000;
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -42,64 +42,10 @@ const CATEGORY_LABELS: Record<string, string> = {
   other: 'Other',
 };
 
-const CATEGORY_VAR: Record<string, string> = {
-  images: '--cat-images',
-  documents: '--cat-documents',
-  archives: '--cat-archives',
-  video: '--cat-video',
-  audio: '--cat-audio',
-  spreadsheets: '--cat-spreadsheets',
-  code: '--cat-code',
-  other: '--cat-other',
-};
-
 const UPLOADER_PALETTE = [
   '--cat-images', '--cat-documents', '--cat-archives', '--cat-video',
   '--cat-audio', '--cat-spreadsheets', '--cat-code', '--cat-other',
 ];
-
-function formatBytes(bytes: number): string {
-  if (bytes === 0) {
-    return '0 B';
-  }
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(BYTES_PER_UNIT)), units.length - 1);
-  const value = bytes / Math.pow(BYTES_PER_UNIT, exponent);
-  return `${exponent === 0 ? value : value.toFixed(1)} ${units[exponent]}`;
-}
-
-function formatDate(timestamp: number): string {
-  return new Date(timestamp).toISOString().slice(0, ISO_DATE_PREFIX_LENGTH);
-}
-
-function formatRelativeTime(timestamp: number): string {
-  const minutesAgo = Math.floor((Date.now() - timestamp) / MS_PER_MINUTE);
-  if (minutesAgo < 1) {
-    return 'just now';
-  }
-  if (minutesAgo < MINUTES_PER_HOUR) {
-    return `${minutesAgo}m ago`;
-  }
-  const hoursAgo = Math.floor(minutesAgo / MINUTES_PER_HOUR);
-  return `${hoursAgo}h ago`;
-}
-
-function categoryVar(category: string): string {
-  return `var(${CATEGORY_VAR[category] ?? '--cat-other'})`;
-}
-
-function dedupeRows(rows: AttachmentRow[]): AttachmentRow[] {
-  const seen = new Set<string>();
-  const result: AttachmentRow[] = [];
-  rows.forEach((row) => {
-    const key = `${row.issueId}|${row.name}|${row.created}`;
-    if (!seen.has(key)) {
-      seen.add(key);
-      result.push(row);
-    }
-  });
-  return result;
-}
 
 const StorageChart: React.FunctionComponent<{
   categories: CategoryTotal[];
@@ -201,35 +147,6 @@ const StorageChart: React.FunctionComponent<{
     </div>
   );
 };
-
-function sortRows(list: Array<AttachmentRow & {staleDays: number}>, sortKey: SortKey): void {
-  if (sortKey === 'size') {
-    list.sort((a, b) => b.size - a.size);
-  } else if (sortKey === 'date') {
-    list.sort((a, b) => b.created - a.created);
-  } else {
-    list.sort((a, b) => (b.size * b.staleDays) - (a.size * a.staleDays));
-  }
-}
-
-function filterRows(attachments: AttachmentRow[], search: string, categoryFilter: string | null): AttachmentRow[] {
-  let list = attachments;
-  const trimmedSearch = search.trim().toLowerCase();
-  if (trimmedSearch) {
-    list = list.filter((a) =>
-      a.name.toLowerCase().includes(trimmedSearch) ||
-      a.issueId.toLowerCase().includes(trimmedSearch) ||
-      a.author.toLowerCase().includes(trimmedSearch));
-  }
-  if (categoryFilter) {
-    list = list.filter((a) => a.category === categoryFilter);
-  }
-  return list;
-}
-
-function rowKey(row: AttachmentRow): string {
-  return `${row.issueId}|${row.name}|${row.created}`;
-}
 
 type RemoteAttachment = {id: string; name: string; created: number};
 
@@ -591,18 +508,6 @@ const GrowthChart: React.FunctionComponent<{history: HistoryPoint[]}> = ({histor
   );
 };
 
-function resolveEffectiveMode(
-  modeOverride: ModeOverride, canUseCached: boolean, autoWantsCached: boolean,
-): 'live' | 'cached' {
-  if (modeOverride === 'cached' && canUseCached) {
-    return 'cached';
-  }
-  if (modeOverride === 'live') {
-    return 'live';
-  }
-  return autoWantsCached ? 'cached' : 'live';
-}
-
 const Header: React.FunctionComponent<{
   projects: ProjectOption[];
   projectId: string;
@@ -655,21 +560,6 @@ type DisplayData = {
   categories: CategoryTotal[];
   attachments: AttachmentRow[];
 };
-
-function computeDisplay(
-  effectiveMode: 'live' | 'cached', cache: StatsCacheData | null, data: SummaryData | null,
-): DisplayData | null {
-  if (effectiveMode === 'cached' && cache) {
-    return {
-      totalSize: cache.totalSize,
-      totalCount: cache.totalCount,
-      issueCount: cache.issueCount,
-      categories: cache.categories,
-      attachments: dedupeRows([...cache.topHeaviest, ...cache.topStalest]),
-    };
-  }
-  return data;
-}
 
 const StatRow: React.FunctionComponent<{display: DisplayData}> = ({display}) => {
   const largestCategory = useMemo(() => {
