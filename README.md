@@ -2,8 +2,7 @@
 
 A YouTrack App that shows how much storage your issue attachments are
 consuming, broken down by file type, and lets you search across them —
-across all projects, in one place. Lives in YouTrack's central left
-sidebar, not tucked into a single project's settings.
+across all projects, in one place.
 
 ## Screenshots
 
