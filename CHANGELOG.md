@@ -5,6 +5,31 @@ Notable changes to this project. Format loosely follows
 reasoning behind specific decisions referenced below, see
 [`docs/adr/`](docs/adr/README.md).
 
+## [Unreleased]
+
+### Changed
+
+- React bumped to 19.2.8 (paired with `react-dom` and both `@types/*`
+  packages — Dependabot proposed them as two separate PRs, which is why
+  neither could land alone). `@jetbrains/ring-ui-built` doesn't declare
+  React 19 peer support yet; verified with a real deploy and Playwright
+  pass (live mode, cached mode, interactive state) rather than trusting
+  npm's peer-override warning.
+- Routine devDependency bumps: `ts-to-zod`, `@eslint/compat`,
+  `vite-tsconfig-paths`, plus GitHub Actions (`actions/checkout`,
+  `actions/setup-node`).
+- Dependabot now also tracks the Docker image tag in
+  `local-youtrack/docker-compose.yml` (previously only npm and
+  GitHub Actions were covered).
+
+### Known blocked (not taken, tracked for later)
+
+- ESLint 10 — `eslint-plugin-jsx-a11y` doesn't support it yet.
+- Vite 8 — `@jetbrains/youtrack-apps-tools` only declares peer support
+  up to `^6.0.0`.
+- TypeScript 7 — `typescript-eslint@8.65.0` only declares peer support
+  up to `<6.1.0`.
+
 ## [1.0.0] - 2026-07-31
 
 A maturity/API-stability marker — the feature set has been stable and
