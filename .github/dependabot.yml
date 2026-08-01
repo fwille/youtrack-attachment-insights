@@ -9,9 +9,10 @@ updates:
     # manifest validation) in CI before it's mergeable — nothing here
     # bypasses that gate. @jetbrains/youtrack-apps-tools and
     # @jetbrains/youtrack-workflow-types are pinned deliberately (see
-    # DESIGN.md §9); Dependabot proposing a bump for them is exactly the
-    # point — it's the signal to go re-test whether a past upstream bug is
-    # fixed, not something to auto-merge blind.
+    # docs/adr/0008-pinned-dependency-versions.md); Dependabot proposing a
+    # bump for them is exactly the point — it's the signal to go re-test
+    # whether a past upstream bug is fixed, not something to auto-merge
+    # blind.
 
   - package-ecosystem: "github-actions"
     directory: "/"

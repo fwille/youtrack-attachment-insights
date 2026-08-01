@@ -158,11 +158,12 @@ type DeleteOutcome = {
 // Deletion has to happen client-side via the REST API using the viewing
 // user's own session (host.fetchYouTrack), not through our backend: HTTP
 // handlers only get read-only entity views (confirmed empirically — see
-// DESIGN.md — issue.attachments.delete() throws "Unknown identifier:
-// remove" even in an issue-scoped handler). This is arguably the more
-// correct permission model anyway: a user without delete rights on an
-// issue can't bulk-delete through this app either, since it rides their
-// own session rather than an elevated app-level credential.
+// docs/adr/0003-http-handlers-are-read-only.md — issue.attachments.delete()
+// throws "Unknown identifier: remove" even in an issue-scoped handler).
+// This is arguably the more correct permission model anyway: a user
+// without delete rights on an issue can't bulk-delete through this app
+// either, since it rides their own session rather than an elevated
+// app-level credential.
 async function deleteAttachments(selected: AttachmentRow[]): Promise<DeleteOutcome> {
   const succeeded: AttachmentRow[] = [];
   const failed: Array<{row: AttachmentRow; reason: string}> = [];
@@ -681,10 +682,11 @@ const AppComponent: React.FunctionComponent = () => {
 
   useEffect(() => {
     // Bulk delete is admin-only by policy (not just by each issue's own
-    // delete permission — see DESIGN.md §19): unlike cached mode, its
-    // delete calls go straight to YouTrack's REST API via the viewer's own
-    // session, not through this app's backend, so there's nothing else to
-    // gate it against. Defaults to false (hidden) until this resolves.
+    // delete permission — see docs/adr/0006-bulk-delete-admin-gating.md):
+    // unlike cached mode, its delete calls go straight to YouTrack's REST
+    // API via the viewer's own session, not through this app's backend,
+    // so there's nothing else to gate it against. Defaults to false
+    // (hidden) until this resolves.
     api.global.permissions.GET({}).then((r) => setIsAdmin(r.isAdmin)).catch(() => setIsAdmin(false));
   }, []);
 
