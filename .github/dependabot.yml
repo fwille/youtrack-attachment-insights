@@ -18,3 +18,12 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+
+  - package-ecosystem: "docker"
+    directory: "/local-youtrack"
+    schedule:
+      interval: "weekly"
+    # Local dev/test instance only — never deployed anywhere real (see
+    # README.md "Trying it locally first"). A bump here is worth taking
+    # once CI passes; there's no pinned-for-a-reason story like the npm
+    # ecosystem's ADR 0008.
