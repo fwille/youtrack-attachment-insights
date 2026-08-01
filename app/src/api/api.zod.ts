@@ -2,61 +2,61 @@
 import { z } from "zod";
 
 export const attachmentRowSchema = z.object({
-  issueId: z.string(),
-  issueUrl: z.string(),
-  issueSummary: z.string(),
-  issueUpdated: z.number(),
-  name: z.string(),
-  category: z.string(),
-  size: z.number(),
-  mimeType: z.string(),
-  author: z.string(),
-  created: z.number(),
+    issueId: z.string(),
+    issueUrl: z.string(),
+    issueSummary: z.string(),
+    issueUpdated: z.number(),
+    name: z.string(),
+    category: z.string(),
+    size: z.number(),
+    mimeType: z.string(),
+    author: z.string(),
+    created: z.number()
 });
 
 export const attachmentsSummaryReqSchema = z.object({});
 
 export const categoryTotalSchema = z.object({
-  category: z.string(),
-  count: z.number(),
-  totalSize: z.number(),
+    category: z.string(),
+    count: z.number(),
+    totalSize: z.number()
 });
 
 export const duplicateGroupSchema = z.object({
-  size: z.number(),
-  count: z.number(),
-  wastedBytes: z.number(),
-  attachments: z.array(attachmentRowSchema),
+    size: z.number(),
+    count: z.number(),
+    wastedBytes: z.number(),
+    attachments: z.array(attachmentRowSchema)
 });
 
 export const historyPointSchema = z.object({
-  date: z.string(),
-  totalSize: z.number(),
-  totalCount: z.number(),
+    date: z.string(),
+    totalSize: z.number(),
+    totalCount: z.number()
 });
 
 export const permissionsSchema = z.object({
-  isAdmin: z.boolean(),
+    isAdmin: z.boolean()
 });
 
 export const statsCacheSchema = z.object({
-  computedAt: z.number(),
-  totalSize: z.number(),
-  totalCount: z.number(),
-  issueCount: z.number(),
-  categories: z.array(categoryTotalSchema),
-  topHeaviest: z.array(attachmentRowSchema),
-  topStalest: z.array(attachmentRowSchema),
-  history: z.array(historyPointSchema),
-  duplicates: z.array(duplicateGroupSchema),
+    computedAt: z.number(),
+    totalSize: z.number(),
+    totalCount: z.number(),
+    issueCount: z.number(),
+    categories: z.array(categoryTotalSchema),
+    topHeaviest: z.array(attachmentRowSchema),
+    topStalest: z.array(attachmentRowSchema),
+    history: z.array(historyPointSchema),
+    duplicates: z.array(duplicateGroupSchema)
 });
 
 export const attachmentsSummaryResSchema = z.object({
-  totalSize: z.number(),
-  totalCount: z.number(),
-  issueCount: z.number(),
-  categories: z.array(categoryTotalSchema),
-  attachments: z.array(attachmentRowSchema),
+    totalSize: z.number(),
+    totalCount: z.number(),
+    issueCount: z.number(),
+    categories: z.array(categoryTotalSchema),
+    attachments: z.array(attachmentRowSchema)
 });
 
 // Nested schema object for validation system
