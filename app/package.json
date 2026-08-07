@@ -38,7 +38,7 @@
     "ejs": "^6.0.1"
   },
   "dependencies": {
-    "@jetbrains/ring-ui-built": "^7.0.8",
+    "@jetbrains/ring-ui-built": "^7.0.122",
     "@jetbrains/youtrack-apps-tools": "0.1.3",
     "@jetbrains/youtrack-workflow-types": "~2026.2.0",
     "core-js": "3.49.0",
